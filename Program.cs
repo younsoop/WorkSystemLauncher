@@ -29,6 +29,11 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.FirstOrDefault() is string origin && origin.StartsWith("chrome-extension://", StringComparison.Ordinal))
+        {
+            EdgeLogin.RunHost(origin);
+            return;
+        }
         ApplicationConfiguration.Initialize();
         using var mutex = new Mutex(true, @"Local\WorkSystemLauncher-" + Environment.UserName, out var first);
         if (!first)
@@ -152,6 +157,13 @@ internal sealed class Launcher : Form
         startup.Click += (_, _) => TryAction(() => Startup.Enabled = !Startup.Enabled);
         menu.Items.Add(startup);
         menu.Opening += (_, _) => TryAction(() => startup.Checked = Startup.Enabled);
+        menu.Items.Add("Edge 자동 로그인 설정", null, (_, _) => TryAction(() =>
+        {
+            var path = EdgeLogin.PrepareExtension();
+            MessageBox.Show(this, "Edge 주소창에 edge://extensions를 여세요. 개발자 모드를 켜고 ‘압축을 푼 확장 프로그램 로드’를 선택한 다음, 열리는 폴더를 지정하세요.\n\n" + path,
+                "Edge 자동 로그인 연결", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using var folder = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }));
         var updates = new ToolStripMenuItem("업데이트");
         var checkNow = new ToolStripMenuItem("업데이트 확인");
         checkNow.Click += async (_, _) => await CheckUpdatesAsync(manual: true);
@@ -307,7 +319,7 @@ internal sealed class Launcher : Form
         var target = new Uri(service.Address, UriKind.Absolute);
         if (target.Scheme != Uri.UriSchemeHttp && target.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("업무 시스템 주소 형식이 올바르지 않습니다.");
-        using var process = Process.Start(new ProcessStartInfo("microsoft-edge:" + target.AbsoluteUri)
+        using var process = Process.Start(new ProcessStartInfo("microsoft-edge:" + EdgeLogin.CreateLaunchAddress(service, target).AbsoluteUri)
         {
             UseShellExecute = true
         });
@@ -378,6 +390,20 @@ internal sealed class Launcher : Form
             using var updateProcess = Process.Start(start) ?? throw new InvalidOperationException("업데이트 설치 프로그램을 시작할 수 없습니다.");
             quitting = true;
             Close();
+        }
+        catch (UpdateRateLimitedException limit)
+        {
+            if (!manual || token.IsCancellationRequested || quitting) return;
+            var detail = limit.Latest is Version version
+                ? $"GitHub에 v{version.ToString(3)}이 있습니다."
+                : "GitHub 요청 한도로 최신 버전을 확인하지 못했습니다.";
+            if (MessageBox.Show(this, detail + "\nGitHub 릴리스 페이지를 열까요?",
+                "WorkSystemLauncher 업데이트", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                TryAction(() =>
+                {
+                    using var page = Process.Start(new ProcessStartInfo(ReleaseUpdates.LatestReleasePage.AbsoluteUri)
+                    { UseShellExecute = true });
+                });
         }
         catch (Exception error)
         {

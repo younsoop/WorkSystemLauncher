@@ -64,7 +64,7 @@ internal sealed class SettingsWindow : Form
         password.Text = account?.Password ?? "";
         certificatePassword.Text = account?.CertificatePassword ?? (service.Key == "mail" ? account?.Password : null) ?? "";
         certificatePassword.Visible = certificateLabel.Visible = service.CertificateButton is not null;
-        status.Text = "Edge에서 로그인하세요. 여기에 저장한 정보는 Edge로 전달하지 않습니다.";
+        status.Text = "트레이의 Edge 자동 로그인 설정에서 확장을 연결한 뒤 이 계정을 사용할 수 있습니다.";
     }
 
     internal static bool Unlock(IWin32Window owner, Accounts accounts) => Prompt(owner, accounts, !accounts.HasPassword);

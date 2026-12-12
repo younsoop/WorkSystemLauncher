@@ -6,13 +6,20 @@ namespace WorkSystemLauncher;
 
 internal sealed record ReleaseUpdate(Version Version, Uri DownloadUrl, long Size, byte[] Digest);
 
+internal sealed class UpdateRateLimitedException(Version? latest) : Exception
+{
+    internal Version? Latest { get; } = latest;
+}
+
 internal static class ReleaseUpdates
 {
     private const string Repository = "younsoop/WorkSystemLauncher";
     private const string InstallerName = "WorkSystemLauncher_Setup.exe";
     private const long MaxInstallerSize = 250 * 1024 * 1024;
     private static readonly Uri LatestRelease = new($"https://api.github.com/repos/{Repository}/releases/latest");
+    internal static readonly Uri LatestReleasePage = new($"https://github.com/{Repository}/releases/latest");
     private static readonly HttpClient Http = CreateClient();
+    private static DateTimeOffset retryApiAfter;
     internal static Version CurrentVersion => typeof(ReleaseUpdates).Assembly.GetName().Version!;
     internal static bool IsInstalled => string.Equals(Path.GetFullPath(Application.ExecutablePath),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -27,13 +34,58 @@ internal static class ReleaseUpdates
 
     internal static async Task<ReleaseUpdate?> CheckAsync(CancellationToken token)
     {
+        if (DateTimeOffset.UtcNow < retryApiAfter)
+            return await CheckWebFallbackAsync(token);
+
         using var request = new HttpRequestMessage(HttpMethod.Get, LatestRelease);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await Http.SendAsync(request, token);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var retry = response.Headers.RetryAfter;
+            retryApiAfter = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.FromMinutes(1));
+            if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) &&
+                remaining.Contains("0") &&
+                response.Headers.TryGetValues("X-RateLimit-Reset", out var resets) &&
+                long.TryParse(resets.FirstOrDefault(), out var seconds) &&
+                seconds >= now.ToUnixTimeSeconds() && seconds <= now.AddDays(1).ToUnixTimeSeconds())
+                retryApiAfter = new[] { retryApiAfter, DateTimeOffset.FromUnixTimeSeconds(seconds) }.Max();
+            return await CheckWebFallbackAsync(token);
+        }
         response.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token),
             new JsonDocumentOptions { MaxDepth = 24 });
         return ReadRelease(json.RootElement, CurrentVersion);
+    }
+
+    private static async Task<ReleaseUpdate?> CheckWebFallbackAsync(CancellationToken token)
+    {
+        Version? latest = null;
+        try
+        {
+            using var response = await Http.GetAsync(LatestReleasePage, HttpCompletionOption.ResponseHeadersRead, token);
+            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 &&
+                response.Headers.Location is Uri redirect &&
+                Uri.TryCreate(LatestReleasePage, redirect, out var destination))
+                latest = ReadReleasePageVersion(destination);
+        }
+        catch (HttpRequestException) { }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        if (latest is not null && latest <= CurrentVersion) return null;
+        throw new UpdateRateLimitedException(latest);
+    }
+
+    internal static Version? ReadReleasePageVersion(Uri uri)
+    {
+        var prefix = $"/{Repository}/releases/tag/v";
+        if (uri.Scheme != Uri.UriSchemeHttps || uri.Host != "github.com" || !uri.IsDefaultPort ||
+            uri.UserInfo.Length != 0 || !uri.AbsolutePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var candidate = uri.AbsolutePath[prefix.Length..];
+        return Version.TryParse(candidate, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0 &&
+            candidate == parsed.ToString(3)
+            ? new Version(parsed.Major, parsed.Minor, parsed.Build, 0) : null;
     }
 
     internal static ReleaseUpdate? ReadRelease(JsonElement release, Version current)
