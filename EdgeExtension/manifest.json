@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "WorkSystemLauncher 자동 로그인",
+  "version": "1.4.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwD0gPSqWxniudbdXjHRT6Jz/nKTqvpXiDFdp66Pd7m2ntW2tWSJITGs4gl1/L0BxGtbEB4g8g51DAzJ50xgy7qNtGPBMzVcB8U6gSQAknnuEsqzFOL69twcPUTR3WizDOhSGTqhxNvkgwWT4geC8E4mtZX495Aq00Ae8Pr8g57hNHG4ZoooXqNFyrHN/8c9uIUsIJNhNSvhK9kvs0LlR0BVbviOFppTxltqt8TwKJt9RuvqnnOYwRRM0oPoep33THbXbgnWwDKUeIq6mW9GbDjZ9hRpDmu0LkAgykNNjoozwZFfMWdS2qRIQbZ/stPsWM6R74aL4HHfMdpBXBbD6WQIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "run_at": "document_start",
+      "matches": [
+        "https://mail.korea.kr/*",
+        "https://onmail.go.kr/*",
+        "http://109.1.0.113/*",
+        "http://109.1.0.127/*"
+      ],
+      "js": [
+        "login.js",
+        "content.js"
+      ]
+    }
+  ]
+}

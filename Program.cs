@@ -157,13 +157,7 @@ internal sealed class Launcher : Form
         startup.Click += (_, _) => TryAction(() => Startup.Enabled = !Startup.Enabled);
         menu.Items.Add(startup);
         menu.Opening += (_, _) => TryAction(() => startup.Checked = Startup.Enabled);
-        menu.Items.Add("Edge 자동 로그인 설정", null, (_, _) => TryAction(() =>
-        {
-            var path = EdgeLogin.PrepareExtension();
-            MessageBox.Show(this, "Edge 주소창에 edge://extensions를 여세요. 개발자 모드를 켜고 ‘압축을 푼 확장 프로그램 로드’를 선택한 다음, 열리는 폴더를 지정하세요.\n\n" + path,
-                "Edge 자동 로그인 연결", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            using var folder = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-        }));
+        menu.Items.Add("Edge 확장 자동 등록", null, async (_, _) => await RegisterEdgeExtensionAsync());
         var updates = new ToolStripMenuItem("업데이트");
         var checkNow = new ToolStripMenuItem("업데이트 확인");
         checkNow.Click += async (_, _) => await CheckUpdatesAsync(manual: true);
@@ -323,6 +317,47 @@ internal sealed class Launcher : Form
         {
             UseShellExecute = true
         });
+    }
+
+    private bool registeringEdgeExtension;
+
+    private async Task RegisterEdgeExtensionAsync()
+    {
+        if (registeringEdgeExtension) return;
+        registeringEdgeExtension = true;
+        try
+        {
+            var folder = EdgeLogin.PrepareExtension();
+            var profile = EdgeExtensionSetup.ReadCurrentProfile();
+            if (EdgeExtensionSetup.HasRegisteredFolder(folder, profile))
+            {
+                MessageBox.Show(this, "현재 Edge 프로필에 자동 로그인 확장이 등록되어 있습니다.", Text);
+                return;
+            }
+            var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles,
+                    Environment.SpecialFolder.LocalApplicationData }
+                .Select(place => Path.Combine(Environment.GetFolderPath(place), "Microsoft", "Edge", "Application", "msedge.exe"))
+                .FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("Microsoft Edge를 찾을 수 없습니다.");
+            var launch = new ProcessStartInfo(edge) { UseShellExecute = false };
+            launch.ArgumentList.Add("--profile-directory=" + profile);
+            launch.ArgumentList.Add("--new-window");
+            launch.ArgumentList.Add("edge://extensions/");
+            using var browser = Process.Start(launch) ?? throw new InvalidOperationException("Edge를 시작할 수 없습니다.");
+            var result = await EdgeExtensionSetup.TryOpenPickerAsync(folder, profile);
+            if (IsDisposed) return;
+            var message = result switch
+            {
+                0 => "Edge 자동 로그인 확장을 등록했습니다.",
+                2 => "Edge에서 ‘압축을 푼 확장 프로그램 로드’를 실행할 수 없습니다. 개발자 모드가 허용되는 환경이면 해당 옵션을 켜고 다시 실행하세요.",
+                _ => "Edge에서 등록을 확인하지 못했습니다. 확장 페이지에서 아래 폴더를 직접 선택할 수 있습니다.\n\n" + folder
+            };
+            MessageBox.Show(this, message, Text);
+        }
+        catch (Exception error)
+        {
+            if (!IsDisposed) MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { registeringEdgeExtension = false; }
     }
 
     private void OpenSettings() => TryAction(() =>
