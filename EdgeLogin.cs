@@ -125,7 +125,6 @@ internal static class EdgeLogin
             {
                 origin = address.GetLeftPart(UriPartial.Authority), path = address.AbsolutePath,
                 id = account?.Id ?? "", password = service.CertificateButton is null ? account?.Password ?? "" : "",
-                certificatePassword = account?.CertificatePassword ?? (service.Key == "mail" ? account?.Password : null) ?? "",
                 certificateButton = service.CertificateButton,
                 certificateButtonId = service.Key == "onmail" ? "btnGpki" : null,
                 certificateAccountField = service.Key == "onmail" ? "gpkiInputId" : null,
