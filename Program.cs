@@ -308,7 +308,7 @@ internal sealed class Launcher : Form
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
-    private static void OpenService(Service service)
+    private void OpenService(Service service)
     {
         var target = new Uri(service.Address, UriKind.Absolute);
         if (target.Scheme != Uri.UriSchemeHttp && target.Scheme != Uri.UriSchemeHttps)
@@ -317,6 +317,8 @@ internal sealed class Launcher : Form
         {
             UseShellExecute = true
         });
+        if (service.Key == "onmail")
+            OnmailCertificateInput.Start(target, accounts.Get(service.Key)?.CertificatePassword);
     }
 
     private bool registeringEdgeExtension;

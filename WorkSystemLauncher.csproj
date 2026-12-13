@@ -9,6 +9,7 @@
     <ApplicationIcon>Assets/WorkSystemLauncher.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Compile Remove="Installer/**/*.cs" />
     <EmbeddedResource Include="Assets/WorkSystemLauncher.ico" LogicalName="WorkSystemLauncher.AppIcon.ico" />
     <EmbeddedResource Include="EdgeExtension/*" LogicalName="WorkSystemLauncher.Edge.%(Filename)%(Extension)" />
