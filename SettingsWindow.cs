@@ -63,12 +63,12 @@ internal sealed class SettingsWindow : Form
         var account = accounts.Get(service.Key);
         id.Text = account?.Id ?? "";
         password.Text = account?.Password ?? "";
-        id.Enabled = password.Enabled = service.Key is "onmail" or "message" or "overtime";
+        id.Enabled = password.Enabled = service.Key is "onmail" or "message" or "overtime" or "learning";
         status.Text = service.Key switch
         {
             "onmail" or "sharing" => "인증서 로그인에는 공통 인증서 암호를 사용합니다.",
             "mail" => "공직자통합메일 인증서 암호는 사이트에서 직접 입력합니다.",
-            "learning" => "사이트를 열고 로그인 화면에서 직접 진행합니다.",
+            "learning" => "계정을 저장할 수 있습니다. 사이트에서의 로그인은 직접 진행합니다.",
             _ => "트레이의 Edge 확장 자동 등록에서 확장을 연결한 뒤 이 계정을 사용할 수 있습니다."
         };
     }

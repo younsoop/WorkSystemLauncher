@@ -81,6 +81,7 @@ internal sealed class Launcher : Form
     private readonly Accounts accounts;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu = new();
+    private readonly TrackBar opacitySlider = new();
     private bool quitting;
     private bool startHidden;
     private bool positionLocked;
@@ -101,7 +102,7 @@ internal sealed class Launcher : Form
         Icon = Program.AppIcon;
         Font = new Font("맑은 고딕", 9);
         BackColor = Color.White;
-        ClientSize = new Size(208, 68 + Service.All.Length * 33);
+        ClientSize = new Size(208, 76 + Service.All.Length * 33);
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -120,7 +121,7 @@ internal sealed class Launcher : Form
 
         menu.Items.Add("창 열기", null, (_, _) => RestoreWindow());
         menu.Items.Add("설정", null, (_, _) => { RestoreWindow(); OpenSettings(); });
-        menu.Items.Add("창 모양…", null, (_, _) => { RestoreWindow(); ShowAppearance(); });
+        menu.Items.Add("창 모양…", null, (_, _) => { RestoreWindow(); opacitySlider.Focus(); });
         var startup = new ToolStripMenuItem("Windows 시작 시 자동실행");
         startup.Click += (_, _) => TryAction(() => Startup.Enabled = !Startup.Enabled);
         menu.Items.Add(startup);
@@ -171,18 +172,8 @@ internal sealed class Launcher : Form
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = Service.All.Length + 2 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        var header = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        header.Controls.Add(new Label
-        {
-            Text = Text, Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(9, 0, 0, 0),
-            TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.White,
-            BackColor = Color.FromArgb(23, 49, 79), Font = new Font(Font.FontFamily, 11, FontStyle.Bold)
-        });
-        var display = new Button { Text = "창 모양", Dock = DockStyle.Right, Width = 69 };
-        display.Click += (_, _) => ShowAppearance();
-        header.Controls.Add(display);
-        layout.Controls.Add(header, 0, 0);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.Controls.Add(CreateAppearanceControls(), 0, 0);
         for (var i = 0; i < Service.All.Length; i++)
         {
             var service = Service.All[i];
@@ -214,31 +205,46 @@ internal sealed class Launcher : Form
         Controls.Add(layout);
     }
 
-    private void ShowAppearance()
+    private Control CreateAppearanceControls()
     {
-        using var dialog = new Form
+        var appearance = new TableLayoutPanel
         {
-            Text = "창 모양", ClientSize = new Size(270, 122), StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty,
+            Padding = new Padding(5, 2, 3, 1), BackColor = Color.FromArgb(245, 245, 245)
         };
-        var panel = new FlowLayoutPanel
+        appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        appearance.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var opacityControls = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(10), FlowDirection = FlowDirection.TopDown, WrapContents = false
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 2, 0)
         };
-        var slider = new TrackBar
+        opacityControls.RowStyles.Add(new RowStyle(SizeType.Absolute, 15));
+        opacityControls.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        opacitySlider.Minimum = 40;
+        opacitySlider.Maximum = 100;
+        opacitySlider.Value = (int)Math.Round(Opacity * 100);
+        opacitySlider.TickStyle = TickStyle.None;
+        opacitySlider.AutoSize = false;
+        opacitySlider.Dock = DockStyle.Fill;
+        opacitySlider.Margin = Padding.Empty;
+        opacitySlider.AccessibleName = "창 투명도";
+        var value = new Label
         {
-            Minimum = 40, Maximum = 100, TickFrequency = 10, Width = 244,
-            Value = (int)Math.Round(Opacity * 100), AccessibleName = "창 투명도"
+            Text = $"투명도 {opacitySlider.Value}%", Dock = DockStyle.Fill, Margin = Padding.Empty,
+            Font = new Font(Font.FontFamily, 8)
         };
-        var value = new Label { AutoSize = true, Text = $"투명도 {slider.Value}%" };
-        slider.ValueChanged += (_, _) => TryAction(() =>
+        opacitySlider.ValueChanged += (_, _) => TryAction(() =>
         {
             using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
-            key.SetValue("Opacity", slider.Value);
-            Opacity = slider.Value / 100d;
-            value.Text = $"투명도 {slider.Value}%";
+            key.SetValue("Opacity", opacitySlider.Value);
+            Opacity = opacitySlider.Value / 100d;
+            value.Text = $"투명도 {opacitySlider.Value}%";
         });
-        var pin = new CheckBox { Text = "창 위치 고정", Checked = positionLocked, AutoSize = true };
+        var pin = new CheckBox
+        {
+            Text = "창 위치 고정", Checked = positionLocked, AutoSize = true, Anchor = AnchorStyles.Left,
+            Margin = new Padding(3, 0, 1, 0), Font = new Font(Font.FontFamily, 8)
+        };
         pin.CheckedChanged += (_, _) => TryAction(() =>
         {
             using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
@@ -247,9 +253,11 @@ internal sealed class Launcher : Form
             key.SetValue("PositionLocked", pin.Checked ? 1 : 0);
             positionLocked = pin.Checked;
         });
-        panel.Controls.AddRange([value, slider, pin]);
-        dialog.Controls.Add(panel);
-        dialog.ShowDialog(this);
+        opacityControls.Controls.Add(value, 0, 0);
+        opacityControls.Controls.Add(opacitySlider, 0, 1);
+        appearance.Controls.Add(opacityControls, 0, 0);
+        appearance.Controls.Add(pin, 1, 0);
+        return appearance;
     }
 
     protected override void SetVisibleCore(bool value)
