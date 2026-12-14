@@ -5,15 +5,18 @@ using Microsoft.Win32;
 namespace WorkSystemLauncher;
 
 internal record Service(string Key, string Name, string Emoji, string Address, int Tint, int Ink,
-    string? CertificateButton = null)
+    string? CertificateButton = null, string? SaeolLink = null)
 {
     public override string ToString() => Name;
+    internal bool SupportsSavedLogin => Key is "onmail" or "message" or "overtime" or "sharing";
     internal static readonly Service[] All =
     [
-        new("mail", "공직자메일", "📬", "https://mail.korea.kr/", 0xEDF5FF, 0x194678, "인증서 로그인"),
+        new("onmail", "온메일", "✉️", "https://onmail.go.kr/index.ds", 0xF4EFFB, 0x513478, "공동인증서 선택하기", "온메일"),
+        new("mail", "공직자통합메일", "📬", "https://mail.korea.kr/", 0xEDF5FF, 0x194678, "인증서 로그인", "공직자통합메일"),
         new("message", "문자전송시스템", "💬", "http://109.1.0.113:12309/login.do", 0xEAF7F3, 0x175445),
-        new("onmail", "온메일", "✉️", "https://onmail.go.kr/index.ds", 0xF4EFFB, 0x513478, "공동인증서 선택하기"),
-        new("overtime", "초과근무시스템", "⏱️", "http://109.1.0.127/login", 0xFFF4E5, 0x704915)
+        new("overtime", "초과근무시스템", "⏱️", "http://109.1.0.127/login", 0xFFF4E5, 0x704915),
+        new("sharing", "행정정보공동이용", "📁", "https://next.share.go.kr/", 0xE8F3F8, 0x245668, "인증서 로그인", SaeolLink: "행정정보공동이용"),
+        new("learning", "사이버학습센터", "🎓", "http://jeonju.ubob.com/", 0xEEF3DF, 0x3E5720, SaeolLink: "사이버학습센터")
     ];
 }
 
@@ -98,7 +101,7 @@ internal sealed class Launcher : Form
         Icon = Program.AppIcon;
         Font = new Font("맑은 고딕", 9);
         BackColor = Color.White;
-        ClientSize = new Size(181, 200);
+        ClientSize = new Size(208, 68 + Service.All.Length * 33);
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -117,42 +120,7 @@ internal sealed class Launcher : Form
 
         menu.Items.Add("창 열기", null, (_, _) => RestoreWindow());
         menu.Items.Add("설정", null, (_, _) => { RestoreWindow(); OpenSettings(); });
-        var appearance = new ContextMenuStrip();
-        var lockItem = new ToolStripMenuItem("창 위치 고정") { Checked = positionLocked };
-        lockItem.Click += (_, _) => TryAction(() =>
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
-            var next = !positionLocked;
-            key.SetValue("Left", Left);
-            key.SetValue("Top", Top);
-            key.SetValue("PositionLocked", next ? 1 : 0);
-            positionLocked = lockItem.Checked = next;
-        });
-        appearance.Items.Add(lockItem);
-        var opacityMenu = new ToolStripMenuItem("메인창 투명도");
-        foreach (var percent in new[] { 100, 90, 80, 70, 60, 50, 40 })
-        {
-            var item = new ToolStripMenuItem($"{percent}%") { Tag = percent };
-            item.Click += (_, _) => TryAction(() =>
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
-                key.SetValue("Opacity", percent);
-                Opacity = percent / 100d;
-            });
-            opacityMenu.DropDownItems.Add(item);
-        }
-        opacityMenu.DropDownOpening += (_, _) =>
-        {
-            foreach (ToolStripMenuItem item in opacityMenu.DropDownItems)
-                item.Checked = (int)item.Tag! == (int)Math.Round(Opacity * 100);
-        };
-        appearance.Items.Add(opacityMenu);
-        ContextMenuStrip = appearance;
-        menu.Items.Add("창 모양…", null, (_, _) =>
-        {
-            RestoreWindow();
-            appearance.Show(this, new Point(0, ClientSize.Height));
-        });
+        menu.Items.Add("창 모양…", null, (_, _) => { RestoreWindow(); ShowAppearance(); });
         var startup = new ToolStripMenuItem("Windows 시작 시 자동실행");
         startup.Click += (_, _) => TryAction(() => Startup.Enabled = !Startup.Enabled);
         menu.Items.Add(startup);
@@ -201,19 +169,24 @@ internal sealed class Launcher : Form
         tray = new NotifyIcon { Icon = Icon, Text = Text, ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => RestoreWindow();
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = Service.All.Length + 2 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        layout.Controls.Add(new Label
+        var header = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        header.Controls.Add(new Label
         {
             Text = Text, Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(9, 0, 0, 0),
             TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.White,
             BackColor = Color.FromArgb(23, 49, 79), Font = new Font(Font.FontFamily, 11, FontStyle.Bold)
-        }, 0, 0);
+        });
+        var display = new Button { Text = "창 모양", Dock = DockStyle.Right, Width = 69 };
+        display.Click += (_, _) => ShowAppearance();
+        header.Controls.Add(display);
+        layout.Controls.Add(header, 0, 0);
         for (var i = 0; i < Service.All.Length; i++)
         {
             var service = Service.All[i];
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / Service.All.Length));
             var button = new Button
             {
                 Text = $"{service.Emoji}  {service.Name}  ↗", AccessibleName = service.Name,
@@ -224,25 +197,59 @@ internal sealed class Launcher : Form
                 Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
             };
             button.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
-            button.Click += (_, _) => TryAction(() => OpenService(service));
+            button.Click += async (_, _) => await OpenServiceAsync(service);
             layout.Controls.Add(button, 0, i + 1);
         }
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(6, 3, 6, 4) };
-        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(6, 3, 6, 4) };
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         var close = new Button { Text = "창 닫기", Dock = DockStyle.Fill, Margin = new Padding(1) };
         var settings = new Button { Text = "설정", Dock = DockStyle.Fill, Margin = new Padding(1) };
-        var display = new Button { Text = "창 모양", Dock = DockStyle.Fill, Margin = new Padding(1) };
         close.Click += (_, _) => Close();
         settings.Click += (_, _) => OpenSettings();
-        display.Click += (_, _) => appearance.Show(display, new Point(0, display.Height));
-        actions.Controls.Add(display, 0, 0);
-        actions.Controls.Add(settings, 1, 0);
-        actions.Controls.Add(close, 2, 0);
-        layout.Controls.Add(actions, 0, 5);
+        actions.Controls.Add(settings, 0, 0);
+        actions.Controls.Add(close, 1, 0);
+        layout.Controls.Add(actions, 0, Service.All.Length + 1);
         Controls.Add(layout);
+    }
+
+    private void ShowAppearance()
+    {
+        using var dialog = new Form
+        {
+            Text = "창 모양", ClientSize = new Size(270, 122), StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false
+        };
+        var panel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, Padding = new Padding(10), FlowDirection = FlowDirection.TopDown, WrapContents = false
+        };
+        var slider = new TrackBar
+        {
+            Minimum = 40, Maximum = 100, TickFrequency = 10, Width = 244,
+            Value = (int)Math.Round(Opacity * 100), AccessibleName = "창 투명도"
+        };
+        var value = new Label { AutoSize = true, Text = $"투명도 {slider.Value}%" };
+        slider.ValueChanged += (_, _) => TryAction(() =>
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
+            key.SetValue("Opacity", slider.Value);
+            Opacity = slider.Value / 100d;
+            value.Text = $"투명도 {slider.Value}%";
+        });
+        var pin = new CheckBox { Text = "창 위치 고정", Checked = positionLocked, AutoSize = true };
+        pin.CheckedChanged += (_, _) => TryAction(() =>
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
+            key.SetValue("Left", Left);
+            key.SetValue("Top", Top);
+            key.SetValue("PositionLocked", pin.Checked ? 1 : 0);
+            positionLocked = pin.Checked;
+        });
+        panel.Controls.AddRange([value, slider, pin]);
+        dialog.Controls.Add(panel);
+        dialog.ShowDialog(this);
     }
 
     protected override void SetVisibleCore(bool value)
@@ -308,18 +315,53 @@ internal sealed class Launcher : Form
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
-    private void OpenService(Service service)
+    private bool openingSaeolLink;
+
+    private async Task OpenServiceAsync(Service service)
     {
         var target = new Uri(service.Address, UriKind.Absolute);
-        if (target.Scheme != Uri.UriSchemeHttp && target.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException("업무 시스템 주소 형식이 올바르지 않습니다.");
-        using var process = Process.Start(new ProcessStartInfo("microsoft-edge:" + EdgeLogin.CreateLaunchAddress(service, target).AbsoluteUri)
+        if (service.SaeolLink is { } link)
+        {
+            if (openingSaeolLink) return;
+            openingSaeolLink = true;
+            try
+            {
+                if (!await Task.Run(() => OnmailCertificateInput.TryOpenFromSaeol(link)))
+                {
+                    if (service.CertificateButton is null || service.Key == "sharing")
+                    {
+                        OpenInEdge(target);
+                        if (service.Key == "sharing") OnmailCertificateInput.Start(target, accounts.Get(service.Key));
+                        return;
+                    }
+                    if (!IsDisposed)
+                        MessageBox.Show(this, $"새올의 ‘{link}’ 연계 링크를 찾거나 실행하지 못했습니다. 새올에 로그인되어 있다면 새올 화면에서 해당 링크를 직접 눌러 주세요.", Text);
+                    return;
+                }
+
+                if (service.CertificateButton is not null)
+                    OnmailCertificateInput.Start(target, service.SupportsSavedLogin ? accounts.Get(service.Key) : null);
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show(this, $"새올의 ‘{link}’ 링크를 열 수 없습니다.\n{error.Message}", Text);
+            }
+            finally { openingSaeolLink = false; }
+            return;
+        }
+
+        TryAction(() => OpenInEdge(EdgeLogin.CreateLaunchAddress(service, target)));
+    }
+
+    private static void OpenInEdge(Uri address)
+    {
+        using var process = Process.Start(new ProcessStartInfo("microsoft-edge:" + address.AbsoluteUri)
         {
             UseShellExecute = true
         });
-        if (service.Key == "onmail")
-            OnmailCertificateInput.Start(target, accounts.Get(service.Key)?.CertificatePassword);
     }
+
 
     private bool registeringEdgeExtension;
 

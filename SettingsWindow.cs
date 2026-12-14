@@ -7,7 +7,7 @@ internal sealed class SettingsWindow : Form
     private readonly TextBox id = new() { Dock = DockStyle.Top, MaxLength = 512 };
     private readonly TextBox password = PasswordBox();
     private readonly TextBox certificatePassword = PasswordBox();
-    private readonly Label certificateLabel = new() { Text = "인증서 비밀번호", AutoSize = true };
+    private readonly Label certificateLabel = new() { Text = "공통 인증서 암호", AutoSize = true };
     private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(350, 0) };
 
     internal SettingsWindow(Accounts accounts)
@@ -17,6 +17,7 @@ internal sealed class SettingsWindow : Form
         var layout = CreateLayout();
         Controls.Add(layout);
         system.Items.AddRange(Service.All);
+        certificatePassword.Text = accounts.CertificatePasswordForSettings;
         system.SelectedIndexChanged += (_, _) => LoadAccount();
         AddField(layout, "시스템", system);
         AddField(layout, "아이디", id);
@@ -43,8 +44,8 @@ internal sealed class SettingsWindow : Form
             if (system.SelectedItem is not Service service) return;
             try
             {
-                accounts.Save(service.Key, new Account(id.Text.Trim(), password.Text, certificatePassword.Text));
-                status.Text = $"{service.Name} 계정을 저장했습니다.";
+                accounts.Save(service.Key, new Account(id.Text.Trim(), password.Text), certificatePassword.Text);
+                status.Text = "선택한 사이트 설정과 공통 인증서 암호를 저장했습니다.";
             }
             catch (Exception error) { status.Text = "계정 저장에 실패했습니다. " + error.Message; }
         };
@@ -62,9 +63,14 @@ internal sealed class SettingsWindow : Form
         var account = accounts.Get(service.Key);
         id.Text = account?.Id ?? "";
         password.Text = account?.Password ?? "";
-        certificatePassword.Text = account?.CertificatePassword ?? (service.Key == "mail" ? account?.Password : null) ?? "";
-        certificatePassword.Visible = certificateLabel.Visible = service.CertificateButton is not null;
-        status.Text = "트레이의 Edge 확장 자동 등록에서 확장을 연결한 뒤 이 계정을 사용할 수 있습니다.";
+        id.Enabled = password.Enabled = service.Key is "onmail" or "message" or "overtime";
+        status.Text = service.Key switch
+        {
+            "onmail" or "sharing" => "인증서 로그인에는 공통 인증서 암호를 사용합니다.",
+            "mail" => "공직자통합메일 인증서 암호는 사이트에서 직접 입력합니다.",
+            "learning" => "사이트를 열고 로그인 화면에서 직접 진행합니다.",
+            _ => "트레이의 Edge 확장 자동 등록에서 확장을 연결한 뒤 이 계정을 사용할 수 있습니다."
+        };
     }
 
     internal static bool Unlock(IWin32Window owner, Accounts accounts) => Prompt(owner, accounts, !accounts.HasPassword);

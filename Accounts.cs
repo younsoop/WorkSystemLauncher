@@ -15,10 +15,19 @@ internal sealed class Accounts(string? settingsDirectory = null) : IAccountSourc
     internal static readonly string DirectoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WorkSystemLauncher");
     private readonly string filePath = GetFilePath(settingsDirectory);
-    private sealed record State(byte[]? Salt, byte[]? Hash, Dictionary<string, Account> Values);
+    private sealed record State(byte[]? Salt, byte[]? Hash, Dictionary<string, Account> Values, string? SharedCertificatePassword = null);
     private State state = Read(GetFilePath(settingsDirectory));
     internal bool HasPassword => state.Hash is not null;
-    public Account? Get(string service) => state.Values.GetValueOrDefault(service);
+    internal string CertificatePasswordForSettings =>
+        state.SharedCertificatePassword ?? state.Values.GetValueOrDefault("onmail")?.CertificatePassword ?? "";
+
+    public Account? Get(string service)
+    {
+        var account = state.Values.GetValueOrDefault(service);
+        if (state.SharedCertificatePassword is null || service is not ("onmail" or "mail" or "sharing"))
+            return account;
+        return (account ?? new Account("", "")) with { CertificatePassword = state.SharedCertificatePassword };
+    }
 
     internal bool Verify(string password) =>
         state.Hash is not null && state.Salt is not null
@@ -30,10 +39,12 @@ internal sealed class Accounts(string? settingsDirectory = null) : IAccountSourc
         Write(state with { Salt = salt, Hash = Hash(password, salt) });
     }
 
-    internal void Save(string service, Account account)
+    internal void Save(string service, Account account, string sharedCertificatePassword)
     {
-        var values = new Dictionary<string, Account>(state.Values) { [service] = account };
-        Write(state with { Values = values });
+        var values = state.Values.ToDictionary(entry => entry.Key,
+            entry => entry.Value with { CertificatePassword = null });
+        values[service] = account;
+        Write(state with { Values = values, SharedCertificatePassword = sharedCertificatePassword });
     }
 
     private static byte[] Hash(string password, byte[] salt) =>
