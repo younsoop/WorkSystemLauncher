@@ -16,7 +16,7 @@ internal record Service(string Key, string Name, string Emoji, string Address, i
         new("message", "문자전송시스템", "💬", "http://109.1.0.113:12309/login.do", 0xEAF7F3, 0x175445),
         new("overtime", "초과근무시스템", "⏱️", "http://109.1.0.127/login", 0xFFF4E5, 0x704915),
         new("sharing", "행정정보공동이용", "📁", "https://next.share.go.kr/", 0xE8F3F8, 0x245668, "인증서 로그인", SaeolLink: "행정정보공동이용"),
-        new("learning", "사이버학습센터", "🎓", "http://jeonju.ubob.com/", 0xEEF3DF, 0x3E5720, SaeolLink: "사이버학습센터")
+        new("learning", "사이버학습센터", "🎓", "https://jeonju.ubob.com/Account/Login", 0xEEF3DF, 0x3E5720)
     ];
 }
 
@@ -85,6 +85,8 @@ internal sealed class Launcher : Form
     private bool quitting;
     private bool startHidden;
     private bool positionLocked;
+    private readonly CheckBox positionPin = new();
+    private readonly ToolStripMenuItem trayPin = new("창 위치 고정");
     private const string AppearanceKey = @"Software\WorkSystemLauncher\Appearance";
     private const string PreferencesKey = @"Software\WorkSystemLauncher\Updates";
     private readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 5000 };
@@ -102,7 +104,7 @@ internal sealed class Launcher : Form
         Icon = Program.AppIcon;
         Font = new Font("맑은 고딕", 9);
         BackColor = Color.White;
-        ClientSize = new Size(208, 76 + Service.All.Length * 33);
+        ClientSize = new Size(220, 76 + Service.All.Length * 33);
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -122,6 +124,9 @@ internal sealed class Launcher : Form
         menu.Items.Add("창 열기", null, (_, _) => RestoreWindow());
         menu.Items.Add("설정", null, (_, _) => { RestoreWindow(); OpenSettings(); });
         menu.Items.Add("창 모양…", null, (_, _) => { RestoreWindow(); opacitySlider.Focus(); });
+        trayPin.Checked = positionLocked;
+        trayPin.Click += (_, _) => SetPositionLocked(!positionLocked);
+        menu.Items.Add(trayPin);
         var startup = new ToolStripMenuItem("Windows 시작 시 자동실행");
         startup.Click += (_, _) => TryAction(() => Startup.Enabled = !Startup.Enabled);
         menu.Items.Add(startup);
@@ -240,24 +245,31 @@ internal sealed class Launcher : Form
             Opacity = opacitySlider.Value / 100d;
             value.Text = $"투명도 {opacitySlider.Value}%";
         });
-        var pin = new CheckBox
-        {
-            Text = "창 위치 고정", Checked = positionLocked, AutoSize = true, Anchor = AnchorStyles.Left,
-            Margin = new Padding(3, 0, 1, 0), Font = new Font(Font.FontFamily, 8)
-        };
-        pin.CheckedChanged += (_, _) => TryAction(() =>
+        positionPin.Text = "창 위치 고정";
+        positionPin.Checked = positionLocked;
+        positionPin.AutoSize = true;
+        positionPin.Anchor = AnchorStyles.Left;
+        positionPin.Margin = new Padding(3, 0, 1, 0);
+        positionPin.Font = new Font(Font.FontFamily, 8);
+        positionPin.Click += (_, _) => SetPositionLocked(positionPin.Checked);
+        opacityControls.Controls.Add(value, 0, 0);
+        opacityControls.Controls.Add(opacitySlider, 0, 1);
+        appearance.Controls.Add(opacityControls, 0, 0);
+        appearance.Controls.Add(positionPin, 1, 0);
+        return appearance;
+    }
+
+    private void SetPositionLocked(bool locked)
+    {
+        TryAction(() =>
         {
             using var key = Registry.CurrentUser.CreateSubKey(AppearanceKey);
             key.SetValue("Left", Left);
             key.SetValue("Top", Top);
-            key.SetValue("PositionLocked", pin.Checked ? 1 : 0);
-            positionLocked = pin.Checked;
+            key.SetValue("PositionLocked", locked ? 1 : 0);
+            positionLocked = locked;
         });
-        opacityControls.Controls.Add(value, 0, 0);
-        opacityControls.Controls.Add(opacitySlider, 0, 1);
-        appearance.Controls.Add(opacityControls, 0, 0);
-        appearance.Controls.Add(pin, 1, 0);
-        return appearance;
+        positionPin.Checked = trayPin.Checked = positionLocked;
     }
 
     protected override void SetVisibleCore(bool value)
@@ -383,7 +395,7 @@ internal sealed class Launcher : Form
             var profile = EdgeExtensionSetup.ReadCurrentProfile();
             if (EdgeExtensionSetup.HasRegisteredFolder(folder, profile))
             {
-                MessageBox.Show(this, "현재 Edge 프로필에 자동 로그인 확장이 등록되어 있습니다.", Text);
+                MessageBox.Show(this, "Edge 자동 로그인 확장 파일을 갱신했습니다. Edge의 확장 관리 화면에서 WorkSystemLauncher 확장을 새로 고침하거나 Edge를 완전히 종료한 뒤 다시 여세요.", Text);
                 return;
             }
             var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles,
@@ -437,7 +449,7 @@ internal sealed class Launcher : Form
             if (token.IsCancellationRequested || quitting) return;
             if (update is null)
             {
-                if (manual) MessageBox.Show(this, $"현재 설치된 버전은 v{ReleaseUpdates.CurrentVersion.ToString(3)}이며 새 버전이 없습니다.", Text);
+                if (manual) MessageBox.Show(this, $"현재 설치된 버전은 v{ReleaseUpdates.CurrentVersion.ToString(3)}이며 더 높은 버전의 공개 릴리스가 없습니다.", Text);
                 return;
             }
             if (!ReleaseUpdates.IsInstalled)
@@ -480,7 +492,12 @@ internal sealed class Launcher : Form
         }
         catch (UpdateRateLimitedException limit)
         {
-            if (!manual || token.IsCancellationRequested || quitting) return;
+            if (token.IsCancellationRequested || quitting) return;
+            if (!manual)
+            {
+                updateTimer.Interval = (int)TimeSpan.FromMinutes(30).TotalMilliseconds;
+                return;
+            }
             var detail = limit.Latest is Version version
                 ? $"GitHub에 v{version.ToString(3)}이 있습니다."
                 : "GitHub 요청 한도로 최신 버전을 확인하지 못했습니다.";

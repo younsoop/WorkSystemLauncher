@@ -128,6 +128,7 @@ internal static class EdgeLogin
                 certificateButton = service.CertificateButton,
                 certificateButtonId = service.Key == "onmail" ? "btnGpki" : null,
                 certificateAccountField = service.Key == "onmail" ? "gpkiInputId" : null,
+                fillOnly = service.Key == "learning",
                 knownLoginButton = service.Key == "overtime" ? "loginbtn" : null
             };
         }

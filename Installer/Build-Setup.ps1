@@ -1,8 +1,10 @@
+param([switch]$NoRestore)
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $working = Join-Path $project 'obj/setup'
 $payload = Join-Path $working 'app'
-$output = Join-Path $project 'release/v1.4.3'
+$output = Join-Path $project 'release/v1.4.4'
 $setupSource = Join-Path $PSScriptRoot 'Setup.cs'
 $icon = Join-Path $project 'Assets/WorkSystemLauncher.ico'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -19,6 +21,7 @@ $publishArguments = @(
 if ($env:WORKSYSTEM_SETUP_NUGET_CONFIG) {
     $publishArguments += "-p:RestoreConfigFile=$env:WORKSYSTEM_SETUP_NUGET_CONFIG"
 }
+if ($NoRestore) { $publishArguments += '--no-restore' }
 & dotnet @publishArguments
 if ($LASTEXITCODE) { throw 'Application publish failed.' }
 

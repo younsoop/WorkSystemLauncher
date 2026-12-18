@@ -11,7 +11,7 @@
         try {
             while (Date.now() < expires && location.origin === account.origin) {
                 const result = runWorkSystemLogin(account);
-                if (['account-submitted', 'certificate-manual', 'account-manual', 'other'].includes(result)) break;
+                if (['account-filled', 'account-submitted', 'certificate-manual', 'account-manual', 'other'].includes(result)) break;
                 await new Promise(resolve => setTimeout(resolve, 350));
             }
         } finally {
