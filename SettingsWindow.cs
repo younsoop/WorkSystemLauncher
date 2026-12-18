@@ -68,7 +68,7 @@ internal sealed class SettingsWindow : Form
         {
             "onmail" or "sharing" => "인증서 로그인에는 공통 인증서 암호를 사용합니다.",
             "mail" => "공직자통합메일 인증서 암호는 사이트에서 직접 입력합니다.",
-            "learning" => "Edge 확장이 저장된 계정을 입력합니다. 로그인 버튼을 눌러 진행하세요.",
+            "learning" => "Edge 확장이 저장된 아이디와 비밀번호를 사용해 로그인합니다.",
             _ => "트레이의 Edge 확장 자동 등록에서 확장을 연결한 뒤 이 계정을 사용할 수 있습니다."
         };
     }

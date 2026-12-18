@@ -214,17 +214,13 @@ internal sealed class Launcher : Form
     {
         var appearance = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty,
-            Padding = new Padding(5, 2, 3, 1), BackColor = Color.FromArgb(245, 245, 245)
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty,
+            Padding = new Padding(5, 2, 5, 1), BackColor = Color.FromArgb(245, 245, 245)
         };
         appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         appearance.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var opacityControls = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 2, 0)
-        };
-        opacityControls.RowStyles.Add(new RowStyle(SizeType.Absolute, 15));
-        opacityControls.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        appearance.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        appearance.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         opacitySlider.Minimum = 40;
         opacitySlider.Maximum = 100;
         opacitySlider.Value = (int)Math.Round(Opacity * 100);
@@ -235,7 +231,7 @@ internal sealed class Launcher : Form
         opacitySlider.AccessibleName = "창 투명도";
         var value = new Label
         {
-            Text = $"투명도 {opacitySlider.Value}%", Dock = DockStyle.Fill, Margin = Padding.Empty,
+            Text = $"투명도 {opacitySlider.Value}%", AutoSize = true, Margin = Padding.Empty,
             Font = new Font(Font.FontFamily, 8)
         };
         opacitySlider.ValueChanged += (_, _) => TryAction(() =>
@@ -245,17 +241,18 @@ internal sealed class Launcher : Form
             Opacity = opacitySlider.Value / 100d;
             value.Text = $"투명도 {opacitySlider.Value}%";
         });
-        positionPin.Text = "창 위치 고정";
+        positionPin.Text = "창고정";
+        positionPin.AccessibleName = "창 위치 고정";
         positionPin.Checked = positionLocked;
         positionPin.AutoSize = true;
         positionPin.Anchor = AnchorStyles.Left;
         positionPin.Margin = new Padding(3, 0, 1, 0);
         positionPin.Font = new Font(Font.FontFamily, 8);
         positionPin.Click += (_, _) => SetPositionLocked(positionPin.Checked);
-        opacityControls.Controls.Add(value, 0, 0);
-        opacityControls.Controls.Add(opacitySlider, 0, 1);
-        appearance.Controls.Add(opacityControls, 0, 0);
-        appearance.Controls.Add(positionPin, 1, 0);
+        appearance.Controls.Add(value, 0, 0);
+        appearance.SetColumnSpan(value, 2);
+        appearance.Controls.Add(opacitySlider, 0, 1);
+        appearance.Controls.Add(positionPin, 1, 1);
         return appearance;
     }
 

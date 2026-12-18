@@ -47,13 +47,17 @@ const runWorkSystemLogin = (data => {
     }
 
     if (!data.id || !data.password) return 'account-manual';
-    if (data.fillOnly) {
+    if (data.learningLogin) {
         const user = unique(shown(document, 'input[type="text"][placeholder="ID : 사원 ID"], input:not([type])[placeholder="ID : 사원 ID"]'));
         const password = unique(shown(document, 'input[type="password"][placeholder="PW : 사원 ID"]'));
         if (!user || !password || user.form !== password.form) return 'waiting';
-        if (password.form && (new URL(password.form.action).origin !== data.origin ||
-            password.form.method.toLowerCase() !== 'post')) return 'waiting';
-        return populate(user, data.id) && populate(password, data.password) ? 'account-filled' : 'account-manual';
+        const login = unique([...((password.form || document).querySelectorAll(controls))]
+            .filter(node => node.getClientRects().length && text(node) === '로그인'));
+        if (!login || !localForm(login, password.form)) return 'waiting';
+        if (!populate(user, data.id) || !populate(password, data.password)) return 'account-manual';
+        if (!visible(login)) return 'waiting';
+        login.click();
+        return 'account-submitted';
     }
     const passwords = shown(document, 'input[type="password"]').filter(field => !certificateHint.test(hints(field)));
     const password = unique(passwords);
