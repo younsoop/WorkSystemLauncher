@@ -1,24 +1,9 @@
+using WorkLogin;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace WorkSystemLauncher;
-
-internal record Service(string Key, string Name, string Emoji, string Address, int Tint, int Ink,
-    string? CertificateButton = null, string? SaeolLink = null)
-{
-    public override string ToString() => Name;
-    internal bool SupportsSavedLogin => Key is "onmail" or "message" or "overtime" or "sharing";
-    internal static readonly Service[] All =
-    [
-        new("onmail", "온메일", "✉️", "https://onmail.go.kr/index.ds", 0xF4EFFB, 0x513478, "공동인증서 선택하기", "온메일"),
-        new("mail", "공직자통합메일", "📬", "https://mail.korea.kr/", 0xEDF5FF, 0x194678, "인증서 로그인", "공직자통합메일"),
-        new("message", "문자전송시스템", "💬", "http://109.1.0.113:12309/login.do", 0xEAF7F3, 0x175445),
-        new("overtime", "초과근무시스템", "⏱️", "http://109.1.0.127/login", 0xFFF4E5, 0x704915),
-        new("sharing", "행정정보공동이용", "📁", "https://next.share.go.kr/", 0xE8F3F8, 0x245668, "인증서 로그인", SaeolLink: "행정정보공동이용"),
-        new("learning", "사이버학습센터", "🎓", "https://jeonju.ubob.com/Account/Login", 0xEEF3DF, 0x3E5720)
-    ];
-}
 
 internal static class Program
 {
@@ -103,7 +88,10 @@ internal sealed class Launcher : Form
         Icon = Program.AppIcon;
         Font = new Font("맑은 고딕", 9);
         BackColor = Color.White;
-        ClientSize = new Size(220, 76 + (Service.All.Length + 1) * 33);
+        var onmail = Service.All.Single(service => service.Key == "onmail");
+        var shortcuts = Service.All.Where(service => service != onmail).ToArray();
+        var shortcutCount = shortcuts.Length + 3;
+        ClientSize = new Size(220, 76 + shortcutCount * 33);
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         ShowInTaskbar = false;
         MaximizeBox = false;
@@ -152,39 +140,60 @@ internal sealed class Launcher : Form
         tray = new NotifyIcon { Icon = Icon, Text = Text, ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => RestoreWindow();
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = Service.All.Length + 3 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = shortcutCount + 2 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         layout.Controls.Add(CreateAppearanceControls(), 0, 0);
-        for (var i = 0; i < Service.All.Length; i++)
+        var row = 1;
+        Button AddShortcut(string name, string icon, string arrow, int tint, int ink)
         {
-            var service = Service.All[i];
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / (Service.All.Length + 1)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / shortcutCount));
             var button = new Button
             {
-                AccessibleName = service.Name,
+                AccessibleName = name,
                 Dock = DockStyle.Fill, Margin = new Padding(7, 2, 7, 1), Padding = new Padding(5, 0, 0, 0),
                 TextAlign = ContentAlignment.MiddleLeft, FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(service.Tint | unchecked((int)0xff000000)),
-                ForeColor = Color.FromArgb(service.Ink | unchecked((int)0xff000000)),
+                BackColor = Color.FromArgb(tint | unchecked((int)0xff000000)),
+                ForeColor = Color.FromArgb(ink | unchecked((int)0xff000000)),
                 Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
             };
             button.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
-            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, service.Emoji, service.Name, "↗");
-            button.Click += async (_, _) => await OpenServiceAsync(service);
-            layout.Controls.Add(button, 0, i + 1);
+            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, icon, name, arrow);
+            layout.Controls.Add(button, 0, row++);
+            return button;
         }
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / (Service.All.Length + 1)));
-        var broadcast = new Button
+
+        var saeol = AddShortcut("새올행정시스템", "🏛", "↗", 0xE8F2EF, 0x21584B);
+        saeol.Click += async (_, _) => await RunDocumentActionAsync(() =>
+            Portal.OpenCoreAsync("saeol", accounts, default));
+        var documents = AddShortcut("온나라 전자문서", "📄", "▾", 0xEFF2FB, 0x394E84);
+        var documentMenu = new ContextMenuStrip();
+        documentMenu.Items.Add("온나라 전자문서", null, async (_, _) => await OpenElectronicDocumentsAsync());
+        documentMenu.Items.Add("온메일", null, async (_, _) => await OpenServiceAsync(onmail));
+        documentMenu.Items.Add("공문서 재기안", null, async (_, _) =>
         {
-            AccessibleName = "의회방송 채널 선택",
-            Dock = DockStyle.Fill, Margin = new Padding(7, 2, 7, 1), Padding = new Padding(5, 0, 0, 0),
-            TextAlign = ContentAlignment.MiddleLeft, FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(236, 240, 255), ForeColor = Color.FromArgb(46, 60, 117),
-            Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
-        };
-        broadcast.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
-        var channels = new ContextMenuStrip();
+            var reason = Microsoft.VisualBasic.Interaction.InputBox(
+                "임시저장함 첫 문서부터 다음 문서 확인이 나타나는 동안 처리합니다. 적용할 개인정보 처리 사유를 입력하세요.",
+                "공문서 재기안").Trim();
+            if (reason.Length == 0) return;
+
+            await RunDocumentActionAsync(async () =>
+            {
+                var count = await WorkDocumentAutomation.ProcessRedraftsAsync(reason);
+                if (!IsDisposed) BeginInvoke(() => MessageBox.Show(this, $"확인 클릭을 완료한 문서는 {count}건입니다.", "공문서 재기안"));
+            });
+        });
+        documents.Disposed += (_, _) => documentMenu.Dispose();
+        documents.Click += (_, _) => documentMenu.Show(documents, new Point(0, documents.Height));
+
+        foreach (var service in shortcuts)
+        {
+            var button = AddShortcut(service.Name, service.Emoji, "↗", service.Tint, service.Ink);
+            button.Click += async (_, _) => await OpenServiceAsync(service);
+        }
+
+        var broadcast = AddShortcut("시의회방송", "📺", "▾", 0xECF0FF, 0x2E3C75);
+                var channels = new ContextMenuStrip();
         foreach (var (name, address) in new (string Name, string Address)[]
         {
             ("복지환경위원회", "http://109.1.33.5/main.php?gubun=L"),
@@ -193,12 +202,10 @@ internal sealed class Launcher : Form
             ("도시건설위원회", "http://109.1.33.3/main.php?gubun=L")
         })
         {
-            channels.Items.Add(name, null, (_, _) => TryAction(() => OpenInEdge(new Uri(address))));
+            channels.Items.Add(name, null, (_, _) => TryAction(() => Portal.OpenEdge(new Uri(address))));
         }
         broadcast.Disposed += (_, _) => channels.Dispose();
-        broadcast.Paint += (_, e) => DrawShortcut(e.Graphics, broadcast, "📺", "시의회방송", "▾");
         broadcast.Click += (_, _) => channels.Show(broadcast, new Point(0, broadcast.Height));
-        layout.Controls.Add(broadcast, 0, Service.All.Length + 1);
 
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(6, 3, 6, 4) };
@@ -210,7 +217,7 @@ internal sealed class Launcher : Form
         settings.Click += (_, _) => OpenSettings();
         actions.Controls.Add(settings, 0, 0);
         actions.Controls.Add(close, 1, 0);
-        layout.Controls.Add(actions, 0, Service.All.Length + 2);
+        layout.Controls.Add(actions, 0, row);
         Controls.Add(layout);
     }
 
@@ -401,46 +408,46 @@ internal sealed class Launcher : Form
 
     private async Task OpenServiceAsync(Service service)
     {
-        var target = new Uri(service.Address, UriKind.Absolute);
-        if (service.Key == "mail")
+        bool guard = service.SaeolLink != null && service.Key != "mail";
+        if (guard && openingSaeolLink) return;
+        if (guard) openingSaeolLink = true;
+        try { await Portal.OpenCoreAsync(service.Key, accounts, default); }
+        catch (Exception error)
         {
-            TryAction(() =>
-            {
-                OpenInEdge(OnmailCertificateInput.PublicMailbox);
-                OnmailCertificateInput.Start(target, null, () => OpenInEdge(target));
-            });
-            return;
+            if (!IsDisposed) MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        if (service.SaeolLink is { } link)
-        {
-            if (openingSaeolLink) return;
-            openingSaeolLink = true;
-            try
-            {
-                if (!await Task.Run(() => OnmailCertificateInput.TryOpenFromSaeol(link)))
-                    OpenInEdge(target);
-
-                if (service.CertificateButton is not null)
-                    OnmailCertificateInput.Start(target, service.SupportsSavedLogin ? accounts.Get(service.Key) : null);
-            }
-            catch (Exception error)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show(this, $"새올의 ‘{link}’ 링크를 열 수 없습니다.\n{error.Message}", Text);
-            }
-            finally { openingSaeolLink = false; }
-            return;
-        }
-
-        TryAction(() => OpenInEdge(EdgeLogin.CreateLaunchAddress(service, target)));
+        finally { if (guard) openingSaeolLink = false; }
     }
 
-    private static void OpenInEdge(Uri address)
+    private async Task OpenElectronicDocumentsAsync()
     {
-        using var process = Process.Start(new ProcessStartInfo("microsoft-edge:" + address.AbsoluteUri)
+        if (openingSaeolLink) return;
+        openingSaeolLink = true;
+        try
         {
-            UseShellExecute = true
-        });
+            if ((await Portal.OpenAsync("document")).Status == LaunchStatus.RequiresSaeol && !IsDisposed)
+                MessageBox.Show(this, "새올의 결재대기 링크를 찾지 못했습니다. 새올행정시스템에 로그인한 뒤 다시 실행하세요.",
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception error)
+        {
+            if (!IsDisposed) MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { openingSaeolLink = false; }
+    }
+
+    private bool runningDocumentAction;
+
+    private async Task RunDocumentActionAsync(Func<Task> action)
+    {
+        if (runningDocumentAction) return;
+        runningDocumentAction = true;
+        try { await Task.Run(action); }
+        catch (Exception error)
+        {
+            if (!IsDisposed) MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { runningDocumentAction = false; }
     }
 
 

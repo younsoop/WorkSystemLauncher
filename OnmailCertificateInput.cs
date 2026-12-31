@@ -7,6 +7,7 @@ namespace WorkSystemLauncher;
 internal static class OnmailCertificateInput
 {
     private static int active;
+    internal static bool IsActive => Volatile.Read(ref active) != 0;
     internal static readonly Uri PublicMailbox = new("https://kmmbox.korea.kr/mail/mainframe");
 
     internal static void Start(Uri target, Account? account, Action? openLogin = null)
@@ -52,7 +53,15 @@ internal static class OnmailCertificateInput
         });
     }
 
-    internal static bool TryOpenFromSaeol(string linkName)
+    internal static bool TryOpenFromSaeol(string linkName) =>
+        TryOpenFromSaeol(new PropertyCondition(AutomationElement.NameProperty, linkName));
+
+    internal static bool TryOpenElectronicDocumentsFromSaeol() =>
+        TryOpenFromSaeol(Condition.TrueCondition, name =>
+            System.Text.RegularExpressions.Regex.IsMatch(name,
+                @"^\s*결재\s*대기\s*(?:[:：]?\s*[\[(]?\s*[\d,]+\s*건?\s*[\])]?)?\s*(?:[ (]*새\s*창(?:\s*열기)?\)?)?\s*$"));
+
+    private static bool TryOpenFromSaeol(Condition nameCondition, Func<string, bool>? matchesName = null)
     {
         var portal = new Uri("http://109.1.0.25:3100/ntis/pegasusLogOn.do");
         var browserWindows = new List<IntPtr>();
@@ -82,10 +91,11 @@ internal static class OnmailCertificateInput
             if (!IsAtAddress(window, portal)) continue;
 
             var matches = window.FindAll(TreeScope.Descendants, new AndCondition(
-                new PropertyCondition(AutomationElement.NameProperty, linkName),
+                nameCondition,
                 new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
             var links = matches.Cast<AutomationElement>().Where(element =>
-                element.Current.ControlType == ControlType.Hyperlink || element.Current.ControlType == ControlType.Button).ToArray();
+                (element.Current.ControlType == ControlType.Hyperlink || element.Current.ControlType == ControlType.Button) &&
+                (matchesName is null || matchesName(element.Current.Name))).ToArray();
             if (links.Length == 0) continue;
             if (links.Length != 1 || candidate is not null) return false;
             candidate = links[0];
@@ -502,3 +512,4 @@ internal static class OnmailCertificateInput
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 }
+

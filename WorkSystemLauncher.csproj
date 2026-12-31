@@ -5,13 +5,21 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.4.9</Version>
+    <Version>1.4.10</Version>
+    <WorkLoginProject>../../공통라이브러리/WorkLogin/WorkLogin.csproj</WorkLoginProject>
+    <UseSharedWorkLogin Condition="'$(UseSharedWorkLogin)' == '' and Exists('$(WorkLoginProject)')">true</UseSharedWorkLogin>
     <ApplicationIcon>Assets/WorkSystemLauncher.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <Compile Remove="Installer/**/*.cs" />
     <EmbeddedResource Include="Assets/WorkSystemLauncher.ico" LogicalName="WorkSystemLauncher.AppIcon.ico" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseSharedWorkLogin)' == 'true'">
+    <Compile Remove="Accounts.cs;EdgeLogin.cs;OnmailCertificateInput.cs;WorkDocumentAutomation.cs;StandaloneWorkLogin/**/*.cs" />
+    <ProjectReference Include="$(WorkLoginProject)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseSharedWorkLogin)' != 'true'">
     <EmbeddedResource Include="EdgeExtension/*" LogicalName="WorkSystemLauncher.Edge.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
