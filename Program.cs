@@ -170,17 +170,7 @@ internal sealed class Launcher : Form
                 Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
             };
             button.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
-            var (first, second) = service.Key switch
-            {
-                "onmail" => ("온", "메일"),
-                "mail" => ("공직자통합", "메일"),
-                "message" => ("문자전송", "시스템"),
-                "overtime" => ("초과근무", "시스템"),
-                "sharing" => ("행정정보", "공동이용"),
-                "learning" => ("사이버", "학습센터"),
-                _ => (service.Name, "")
-            };
-            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, service.Emoji, first, second, "↗");
+            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, service.Emoji, service.Name, "↗");
             button.Click += async (_, _) => await OpenServiceAsync(service);
             layout.Controls.Add(button, 0, i + 1);
         }
@@ -206,7 +196,7 @@ internal sealed class Launcher : Form
             channels.Items.Add(name, null, (_, _) => TryAction(() => OpenInEdge(new Uri(address))));
         }
         broadcast.Disposed += (_, _) => channels.Dispose();
-        broadcast.Paint += (_, e) => DrawShortcut(e.Graphics, broadcast, "📺", "시의회", "방송", "▾");
+        broadcast.Paint += (_, e) => DrawShortcut(e.Graphics, broadcast, "📺", "시의회방송", "▾");
         broadcast.Click += (_, _) => channels.Show(broadcast, new Point(0, broadcast.Height));
         layout.Controls.Add(broadcast, 0, Service.All.Length + 1);
 
@@ -224,7 +214,7 @@ internal sealed class Launcher : Form
         Controls.Add(layout);
     }
 
-    private static void DrawShortcut(Graphics graphics, Button button, string icon, string first, string second, string arrow)
+    private static void DrawShortcut(Graphics graphics, Button button, string icon, string caption, string arrow)
     {
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
@@ -236,15 +226,53 @@ internal sealed class Launcher : Form
         var height = button.ClientSize.Height;
         TextRenderer.DrawText(graphics, icon, button.Font, new Rectangle(left, 0, textStart - left, height),
             button.ForeColor, flags);
-        var secondStart = Math.Min(textStart + (int)Math.Round(82 * dpi), arrowStart);
-        TextRenderer.DrawText(graphics, first, button.Font,
-            new Rectangle(textStart, 0, Math.Max(0, secondStart - textStart), height), button.ForeColor,
-            flags | TextFormatFlags.EndEllipsis);
-        TextRenderer.DrawText(graphics, second, button.Font,
-            new Rectangle(secondStart, 0, Math.Max(0, arrowStart - secondStart), height), button.ForeColor,
-            flags | TextFormatFlags.EndEllipsis);
+        var textEnd = arrowStart - (int)Math.Round(7 * dpi);
+        DrawDistributedText(graphics, button, caption,
+            new Rectangle(textStart, 0, Math.Max(0, textEnd - textStart), height), flags);
         TextRenderer.DrawText(graphics, arrow, button.Font, new Rectangle(arrowStart, 0, arrowWidth, height),
             button.ForeColor, flags | TextFormatFlags.HorizontalCenter);
+    }
+
+    private static void DrawDistributedText(Graphics graphics, Button button, string text,
+        Rectangle bounds, TextFormatFlags flags)
+    {
+        if (text.Length == 0 || bounds.Width <= 0) return;
+
+        var indexes = System.Globalization.StringInfo.ParseCombiningCharacters(text);
+        if (indexes.Length == 1)
+        {
+            TextRenderer.DrawText(graphics, text, button.Font, bounds, button.ForeColor,
+                flags | TextFormatFlags.HorizontalCenter);
+            return;
+        }
+
+        var glyphs = new string[indexes.Length];
+        var widths = new int[indexes.Length];
+        var totalWidth = 0;
+        for (int i = 0; i < indexes.Length; i++)
+        {
+            var end = i + 1 < indexes.Length ? indexes[i + 1] : text.Length;
+            glyphs[i] = text[indexes[i]..end];
+            widths[i] = TextRenderer.MeasureText(graphics, glyphs[i], button.Font, Size.Empty, flags).Width;
+            totalWidth += widths[i];
+        }
+
+        if (totalWidth > bounds.Width)
+        {
+            TextRenderer.DrawText(graphics, text, button.Font, bounds, button.ForeColor,
+                flags | TextFormatFlags.EndEllipsis);
+            return;
+        }
+
+        var spacing = (bounds.Width - totalWidth) / (double)(glyphs.Length - 1);
+        var usedWidth = 0;
+        for (int i = 0; i < glyphs.Length; i++)
+        {
+            var x = bounds.Left + usedWidth + (int)Math.Round(i * spacing);
+            TextRenderer.DrawText(graphics, glyphs[i], button.Font,
+                new Rectangle(x, bounds.Top, widths[i], bounds.Height), button.ForeColor, flags);
+            usedWidth += widths[i];
+        }
     }
 
     private Control CreateAppearanceControls()
