@@ -170,17 +170,17 @@ internal sealed class Launcher : Form
                 Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
             };
             button.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
-            var caption = service.Key switch
+            var (first, second) = service.Key switch
             {
-                "onmail" => "온　　　메　　　일",
-                "mail" => "공직자 통합　메일",
-                "message" => "문자전송 시스템",
-                "overtime" => "초과근무 시스템",
-                "sharing" => "행정정보 공동이용",
-                "learning" => "사이버 학습센터",
-                _ => service.Name
+                "onmail" => ("온", "메일"),
+                "mail" => ("공직자통합", "메일"),
+                "message" => ("문자전송", "시스템"),
+                "overtime" => ("초과근무", "시스템"),
+                "sharing" => ("행정정보", "공동이용"),
+                "learning" => ("사이버", "학습센터"),
+                _ => (service.Name, "")
             };
-            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, service.Emoji, caption, "↗");
+            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, service.Emoji, first, second, "↗");
             button.Click += async (_, _) => await OpenServiceAsync(service);
             layout.Controls.Add(button, 0, i + 1);
         }
@@ -206,7 +206,7 @@ internal sealed class Launcher : Form
             channels.Items.Add(name, null, (_, _) => TryAction(() => OpenInEdge(new Uri(address))));
         }
         broadcast.Disposed += (_, _) => channels.Dispose();
-        broadcast.Paint += (_, e) => DrawShortcut(e.Graphics, broadcast, "📺", "시 의 회　　방 송", "▾");
+        broadcast.Paint += (_, e) => DrawShortcut(e.Graphics, broadcast, "📺", "시의회", "방송", "▾");
         broadcast.Click += (_, _) => channels.Show(broadcast, new Point(0, broadcast.Height));
         layout.Controls.Add(broadcast, 0, Service.All.Length + 1);
 
@@ -224,7 +224,7 @@ internal sealed class Launcher : Form
         Controls.Add(layout);
     }
 
-    private static void DrawShortcut(Graphics graphics, Button button, string icon, string caption, string arrow)
+    private static void DrawShortcut(Graphics graphics, Button button, string icon, string first, string second, string arrow)
     {
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
@@ -236,8 +236,12 @@ internal sealed class Launcher : Form
         var height = button.ClientSize.Height;
         TextRenderer.DrawText(graphics, icon, button.Font, new Rectangle(left, 0, textStart - left, height),
             button.ForeColor, flags);
-        TextRenderer.DrawText(graphics, caption, button.Font,
-            new Rectangle(textStart, 0, Math.Max(0, arrowStart - textStart), height), button.ForeColor,
+        var secondStart = Math.Min(textStart + (int)Math.Round(82 * dpi), arrowStart);
+        TextRenderer.DrawText(graphics, first, button.Font,
+            new Rectangle(textStart, 0, Math.Max(0, secondStart - textStart), height), button.ForeColor,
+            flags | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(graphics, second, button.Font,
+            new Rectangle(secondStart, 0, Math.Max(0, arrowStart - secondStart), height), button.ForeColor,
             flags | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(graphics, arrow, button.Font, new Rectangle(arrowStart, 0, arrowWidth, height),
             button.ForeColor, flags | TextFormatFlags.HorizontalCenter);
