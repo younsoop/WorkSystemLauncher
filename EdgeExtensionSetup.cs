@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace WorkSystemLauncher;
@@ -70,6 +71,9 @@ static class EdgeExtensionSetup
           [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
           [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
           [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
+          public static bool CloseSetupWindow(IntPtr window) {
+            return GetForegroundWindow()==window && PostMessage(window,0x0010,IntPtr.Zero,IntPtr.Zero);
+          }
           public static bool ClickFolderDefault(IntPtr dialog) {
             if(GetForegroundWindow()!=dialog)return false;
             var button=GetDlgItem(dialog,1);
@@ -217,9 +221,6 @@ static class EdgeExtensionSetup
               if($id -notmatch '^[a-p]{32}$'){continue}
               $path=[string]$entry['path']
               $info=$entry['manifest']
-              if((!$info -or !$info['name'] -or !$info['version']) -and [IO.Path]::IsPathRooted($path)){
-                $info=ReadEdgeJson (Join-Path $path 'manifest.json')
-              }
               if(!$info -or $info['name'] -cne 'WorkSystemLauncher 자동 로그인'){continue}
               if($seen.Add($id)){[pscustomobject]@{Id=$id;Path=$path;Version=[string]$info['version']}}
             }
@@ -259,7 +260,9 @@ static class EdgeExtensionSetup
         function SyncExtensions($handle,$processId){
           $target=[IO.Path]::GetFullPath($env:WORKSYSTEM_EXTENSION_FOLDER)
           if(!(Test-Path -LiteralPath (Join-Path $target 'manifest.json') -PathType Leaf)){return 4}
-          if(@(RegisteredExtensions|Where-Object {SameFolder $_.Path $target}).Count -eq 1){return 0}
+          $expected=(ReadEdgeJson (Join-Path $target 'manifest.json'))['version']
+          if(!$expected){return 4}
+          if(@(RegisteredExtensions|Where-Object {(SameFolder $_.Path $target) -and $_.Version -eq $expected}).Count -eq 1){return 0}
           if(@(LoadCommand $handle).Count -ne 1){return 2}
           if(!(MoveEdge $handle 'edge://extensions/')){return 3}
           $load=@(LoadCommand $handle)
@@ -283,7 +286,7 @@ static class EdgeExtensionSetup
           $select=@(FindAction ($dialog.FindAll($scope,$all)) '^(Select Folder|폴더 선택)$')
           if(!($select.Count -eq 1 -and (TryInvoke $select[0])) -and ![WorkSystemEdgeWindow]::ClickFolderDefault($front)){return 8}
           for($check=0;$check -lt 40;$check++){
-            $installed=@(RegisteredExtensions|Where-Object {SameFolder $_.Path $target})
+            $installed=@(RegisteredExtensions|Where-Object {(SameFolder $_.Path $target) -and $_.Version -eq $expected})
             if($installed.Count -eq 1){return 0}
             Start-Sleep -Milliseconds 250
           }
@@ -295,14 +298,14 @@ static class EdgeExtensionSetup
         $edits=[System.Windows.Automation.PropertyCondition]::new($automation::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
         $buttons=[System.Windows.Automation.PropertyCondition]::new($automation::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
         $watch=[Diagnostics.Stopwatch]::StartNew()
-        $navigationAttempts=0
-        $navigationSubmitted=$false
         $pageReached=$false
         $edgeForeground=$false
+        $existingWindows=$env:WORKSYSTEM_EDGE_EXISTING_WINDOWS -split ','
         while($watch.Elapsed.TotalSeconds -lt 18){
           try{
               $handle=[WorkSystemEdgeWindow]::GetForegroundWindow()
               if($handle -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 250;continue}
+              if($existingWindows -contains [string]$handle.ToInt64()){Start-Sleep -Milliseconds 250;continue}
               $window=$automation::FromHandle($handle)
               if(!$window -or !$window.Current.ProcessId){Start-Sleep -Milliseconds 250;continue}
               $process=Get-Process -Id $window.Current.ProcessId -ErrorAction SilentlyContinue
@@ -318,22 +321,16 @@ static class EdgeExtensionSetup
                   break
                 }
               }
-              if(-not $isExtensionPage){
-                if(!$navigationSubmitted -and $navigationAttempts -lt 3 -and $watch.Elapsed.TotalMilliseconds -ge 1200 -and
-                    $window.Current.ClassName -eq 'Chrome_WidgetWin_1'){
-                  $navigationAttempts++
-                  $navigationSubmitted=[WorkSystemEdgeWindow]::Navigate($handle)
-                }
-                Start-Sleep -Milliseconds 250
-                continue
-              }
+              if(-not $isExtensionPage){Start-Sleep -Milliseconds 250;continue}
               $pageReached=$true
-              exit (SyncExtensions $handle $process.Id)
+              $result=SyncExtensions $handle $process.Id
+              if($result -eq 0){[void][WorkSystemEdgeWindow]::CloseSetupWindow($handle)}
+              exit $result
           }catch [System.Windows.Automation.ElementNotAvailableException]{}
           Start-Sleep -Milliseconds 300
         }
         if($pageReached){exit 2}
-        [Console]::Error.WriteLine("Edge foreground="+$edgeForeground+"; navigation submitted="+$navigationSubmitted)
+        [Console]::Error.WriteLine("Edge foreground="+$edgeForeground)
         exit 3
         """;
 
@@ -354,37 +351,23 @@ static class EdgeExtensionSetup
         return "Default";
     }
 
-    public static bool HasRegisteredFolder(string extensionFolder,string profile)
+    private delegate bool EnumWindowCallback(IntPtr handle, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
+
+    public static string SnapshotWindows()
     {
-        if(!System.Text.RegularExpressions.Regex.IsMatch(profile,@"^(Default|Profile [0-9]+)$"))return false;
-        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","Edge","User Data",profile);
-        var expected=Path.TrimEndingDirectorySeparator(Path.GetFullPath(extensionFolder));
-        foreach(var name in new[]{"Secure Preferences","Preferences"})
+        var handles = new List<long>();
+        EnumWindows((handle, _) =>
         {
-            try
-            {
-                using var document=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root,name)));
-                if(!document.RootElement.TryGetProperty("extensions",out var extensions)||extensions.ValueKind!=System.Text.Json.JsonValueKind.Object||
-                   !extensions.TryGetProperty("settings",out var settings)||settings.ValueKind!=System.Text.Json.JsonValueKind.Object)continue;
-                foreach(var entry in settings.EnumerateObject().Where(e=>e.Value.ValueKind==System.Text.Json.JsonValueKind.Object))
-                {
-                    if(!entry.Value.TryGetProperty("location",out var location)||location.ValueKind!=System.Text.Json.JsonValueKind.Number||
-                       !location.TryGetInt32(out int kind)||kind!=4||!entry.Value.TryGetProperty("path",out var path)||
-                       path.ValueKind!=System.Text.Json.JsonValueKind.String)continue;
-                    var registered=path.GetString();
-                    if(registered!=null&&Path.IsPathFullyQualified(registered)&&
-                       StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(registered)),expected))return true;
-                }
-            }
-            catch(IOException){}
-            catch(UnauthorizedAccessException){}
-            catch(System.Text.Json.JsonException){}
-            catch(ArgumentException){}
-        }
-        return false;
+            handles.Add(handle.ToInt64());
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(",", handles);
     }
 
-    public static async Task<int> TryOpenPickerAsync(string extensionFolder,string profile)
+    public static async Task<int> TryOpenPickerAsync(string extensionFolder, string profile, string existingWindows)
     {
         string powershell=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         string scriptPath=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -396,6 +379,7 @@ static class EdgeExtensionSetup
             };
             start.Environment["WORKSYSTEM_EXTENSION_FOLDER"]=extensionFolder;
             start.Environment["WORKSYSTEM_EDGE_PROFILE"]=profile;
+            start.Environment["WORKSYSTEM_EDGE_EXISTING_WINDOWS"]=existingWindows;
             start.Environment["WORKSYSTEM_SETUP_SCRIPT"]=scriptPath;
             const string readScript="& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:WORKSYSTEM_SETUP_SCRIPT,[Text.Encoding]::UTF8)))";
             foreach(var arg in new[]{"-NoLogo","-STA","-NoProfile","-NonInteractive","-Command",readScript})

@@ -7,8 +7,9 @@ namespace WorkSystemLauncher;
 internal static class OnmailCertificateInput
 {
     private static int active;
+    internal static readonly Uri PublicMailbox = new("https://kmmbox.korea.kr/mail/mainframe");
 
-    internal static void Start(Uri target, Account? account)
+    internal static void Start(Uri target, Account? account, Action? openLogin = null)
     {
         if (Interlocked.Exchange(ref active, 1) != 0) return;
         _ = Task.Run(async () =>
@@ -18,9 +19,27 @@ internal static class OnmailCertificateInput
                 var timer = Stopwatch.StartNew();
                 var opened = false;
                 var storageSelected = false;
+                var onmailLoginClicked = false;
                 while (timer.Elapsed < TimeSpan.FromSeconds(30))
                 {
-                    if (TrySubmit(target, account, ref opened, ref storageSelected)) return;
+                    if (openLogin is not null)
+                    {
+                        var mailbox = ReadPublicMailbox(out var acknowledgedLogout);
+                        if (mailbox == true && timer.Elapsed >= TimeSpan.FromSeconds(2)) return;
+                        if (acknowledgedLogout)
+                        {
+                            await Task.Delay(700);
+                            if (ReadPublicMailbox(out _, acknowledgeLogout: false) is not null)
+                                openLogin();
+                            openLogin = null;
+                        }
+                        else if (mailbox == false && timer.Elapsed >= TimeSpan.FromSeconds(8))
+                        {
+                            openLogin();
+                            openLogin = null;
+                        }
+                    }
+                    if (TrySubmit(target, account, ref opened, ref storageSelected, ref onmailLoginClicked)) return;
                     await Task.Delay(350);
                 }
             }
@@ -124,7 +143,64 @@ internal static class OnmailCertificateInput
         return false;
     }
 
-    private static bool TrySubmit(Uri target, Account? account, ref bool opened, ref bool storageSelected)
+    private static bool? ReadPublicMailbox(out bool acknowledgedLogout, bool acknowledgeLogout = true)
+    {
+        acknowledgedLogout = false;
+        var handle = GetForegroundWindow();
+        if (handle == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(handle, out var pid);
+        if (pid == 0) return null;
+        using var process = Process.GetProcessById((int)pid);
+        if (!process.ProcessName.Equals("msedge", StringComparison.OrdinalIgnoreCase)) return null;
+        var window = AutomationElement.FromHandle(handle);
+        if (acknowledgeLogout && TryAcknowledgePublicMailLogout(window, handle))
+        {
+            acknowledgedLogout = true;
+            return null;
+        }
+        if (!IsAtAddress(window, PublicMailbox)) return null;
+
+        return window.FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "top-logo-image"),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false))) is not null;
+    }
+    private static bool TryAcknowledgePublicMailLogout(AutomationElement window, IntPtr handle)
+    {
+        var noticeText = new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
+        var notices = window.FindAll(TreeScope.Descendants, noticeText).Cast<AutomationElement>()
+            .Where(element => GetDocument(element) is null &&
+                element.Current.Name.Contains("자동 로그아웃", StringComparison.Ordinal) &&
+                element.Current.Name.Contains("재로그인", StringComparison.Ordinal)).ToArray();
+        if (notices.Length != 1) return false;
+
+        var confirm = new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            new OrCondition(new PropertyCondition(AutomationElement.NameProperty, "확인"),
+                new PropertyCondition(AutomationElement.NameProperty, "OK")),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+            new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+        var walker = TreeWalker.RawViewWalker;
+        for (var scope = walker.GetParent(notices[0]); scope is not null; scope = walker.GetParent(scope))
+        {
+            var buttons = scope.FindAll(TreeScope.Descendants, confirm).Cast<AutomationElement>()
+                .Where(button => GetDocument(button) is null).ToArray();
+            if (buttons.Length > 1) return false;
+            if (buttons.Length == 1)
+            {
+                var source = scope.Current.Name.Contains(PublicMailbox.Host, StringComparison.OrdinalIgnoreCase) ||
+                    scope.FindAll(TreeScope.Descendants, noticeText).Cast<AutomationElement>()
+                        .Any(element => GetDocument(element) is null &&
+                            element.Current.Name.StartsWith(PublicMailbox.Host, StringComparison.OrdinalIgnoreCase));
+                if (source && GetForegroundWindow() == handle) return InvokeUnique(buttons[0]);
+            }
+            if (Equals(scope, window)) break;
+        }
+        return false;
+    }
+    private static bool TrySubmit(Uri target, Account? account, ref bool opened, ref bool storageSelected, ref bool onmailLoginClicked)
     {
         var handle = GetForegroundWindow();
         if (handle == IntPtr.Zero) return false;
@@ -148,7 +224,14 @@ internal static class OnmailCertificateInput
         if (field is null)
         {
             if (!opened && !sharing)
+            {
                 opened = publicMail ? TryOpenPublicMailCertificate(window) : TryOpenCertificate(window, handle, target, account?.Id);
+                if (!opened && !publicMail && !onmailLoginClicked && TryClickOnmailLogin(window, handle, target, out var signedIn))
+                {
+                    onmailLoginClicked = true;
+                    return signedIn;
+                }
+            }
             return false;
         }
 
@@ -167,16 +250,39 @@ internal static class OnmailCertificateInput
             !IsAtAddress(window, target) || !IsCertificateField(field, target))
             return false;
 
-        // Match the working Python integration: write via UI Automation to this protected edit.
         input.SetValue(password);
         Thread.Sleep(500);
-        if (GetForegroundWindow() != handle || !field.Current.HasKeyboardFocus ||
-            !IsAtAddress(window, target) || !IsCertificateField(field, target))
-            return true;
-
-        // Submit from the same focused field, as the certificate provider's Enter handler expects.
-        SendKeys.SendWait("{ENTER}");
+        ConfirmCertificate(window, handle, field, target);
         return true;
+    }
+
+    private static void ConfirmCertificate(AutomationElement window, IntPtr handle, AutomationElement field, Uri target)
+    {
+        var document = GetDocument(field);
+        if (document is null) return;
+        var confirm = new AndCondition(
+            new OrCondition(new PropertyCondition(AutomationElement.NameProperty, "확인"),
+                new PropertyCondition(AutomationElement.NameProperty, "OK")),
+            new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+            new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+        var walker = TreeWalker.RawViewWalker;
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            if (GetForegroundWindow() != handle || !IsAtAddress(window, target) ||
+                !IsCertificateField(field, target)) return;
+
+            for (var scope = walker.GetParent(field); scope is not null; scope = walker.GetParent(scope))
+            {
+                var buttons = scope.FindAll(TreeScope.Descendants, confirm).Cast<AutomationElement>()
+                    .Where(button => Equals(GetDocument(button), document)).ToArray();
+                if (buttons.Length > 1) return;
+                if (buttons.Length == 1 && InvokeUnique(buttons[0])) return;
+                if (Equals(scope, document)) break;
+            }
+            Thread.Sleep(250);
+        }
     }
 
     private static bool TrySelectHardDisk(AutomationElement window, IntPtr handle, Uri target)
@@ -240,6 +346,43 @@ internal static class OnmailCertificateInput
         return true;
     }
 
+    private static bool TryClickOnmailLogin(AutomationElement window, IntPtr handle, Uri target, out bool signedIn)
+    {
+        signedIn = false;
+        if (target.Host != "onmail.go.kr" || FindUnique(window, "btnGpki", ControlType.Button) is not null)
+            return false;
+
+        var buttons = window.FindAll(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.NameProperty, "로그인"),
+            new PropertyCondition(AutomationElement.IsEnabledProperty, true),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+            new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink))));
+        var candidates = buttons.Cast<AutomationElement>().Where(button => GetDocument(button) is not null).ToArray();
+        if (candidates.Length != 1) return false;
+        var document = GetDocument(candidates[0]);
+        if (document is null || (TryReadUri(document, out var uri) && uri is not null && !SameOrigin(uri, target)))
+            return false;
+
+        var text = document.TryGetCurrentPattern(TextPattern.Pattern, out var pattern) && pattern is TextPattern readable
+            ? readable.DocumentRange.GetText(4096) : "";
+        if (!text.Contains("되어있습니다", StringComparison.Ordinal) && !text.Contains("되었습니다", StringComparison.Ordinal))
+        {
+            var labels = document.FindAll(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+                new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
+            text += " " + string.Join(" ", labels.Cast<AutomationElement>().Select(label => label.Current.Name));
+        }
+        var compact = string.Concat(text.Where(character => !char.IsWhiteSpace(character)));
+        signedIn = compact.Contains("로그인되어있습니다", StringComparison.Ordinal);
+        var signedOut = compact.Contains("정상적으로로그아웃되었습니다", StringComparison.Ordinal) ||
+            compact.Contains("정상적으로로그아웃되었읍니다", StringComparison.Ordinal);
+        return signedIn != signedOut && GetForegroundWindow() == handle && IsAtAddress(window, target) &&
+            InvokeUnique(candidates[0]);
+    }
+
+    private static bool SameOrigin(Uri first, Uri second) =>
+        first.Scheme == second.Scheme && first.Host == second.Host && first.Port == second.Port && first.UserInfo.Length == 0;
     private static bool TryOpenCertificate(AutomationElement window, IntPtr handle, Uri target, string? accountId)
     {
         var button = FindUnique(window, "btnGpki", ControlType.Button);
@@ -274,7 +417,7 @@ internal static class OnmailCertificateInput
         // has already been checked in that case, together with the unique protected control.
         if (!TryReadUri(document, out var uri) || uri is null) return true;
         return uri.GetLeftPart(UriPartial.Authority) == target.GetLeftPart(UriPartial.Authority) &&
-            (target.Host == "next.share.go.kr" || uri.AbsolutePath == "/gpkisecureweb/client/GPKIWeb/Child.html" ||
+            (target.Host is "next.share.go.kr" or "onmail.go.kr" || uri.AbsolutePath == "/gpkisecureweb/client/GPKIWeb/Child.html" ||
                 uri.AbsolutePath == target.AbsolutePath);
     }
 
@@ -298,10 +441,11 @@ internal static class OnmailCertificateInput
             return false;
 
         var displayed = pattern.Current.Value.Trim();
-        if (target.Host == "next.share.go.kr")
+        if (target.Host is "next.share.go.kr" or "onmail.go.kr")
         {
-            if (Uri.TryCreate(displayed, UriKind.Absolute, out var sharingUri))
-                return sharingUri.Scheme == Uri.UriSchemeHttps && sharingUri.Authority == target.Authority;
+            if (displayed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                Uri.TryCreate(displayed, UriKind.Absolute, out var absolute))
+                return SameOrigin(absolute, target);
 
             // Edge can hide the scheme in the address bar. Confirm it on the active document.
             if (!displayed.Equals(target.Authority, StringComparison.OrdinalIgnoreCase) &&

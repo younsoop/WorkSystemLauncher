@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $working = Join-Path $project 'obj/setup'
 $payload = Join-Path $working 'app'
-$output = Join-Path $project 'release/v1.4.5'
+$output = Join-Path $project 'release/v1.4.6'
+$manifest = Join-Path $PSScriptRoot 'Setup.manifest'
 $setupSource = Join-Path $PSScriptRoot 'Setup.cs'
 $icon = Join-Path $project 'Assets/WorkSystemLauncher.ico'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -28,8 +29,8 @@ if ($LASTEXITCODE) { throw 'Application publish failed.' }
 $uninstaller = Join-Path $working 'Uninstall.exe'
 $setup = Join-Path $output 'WorkSystemLauncher_Setup.exe'
 $app = Join-Path $payload 'WorkSystemLauncher.exe'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32icon:$icon" /define:UNINSTALL "/out:$uninstaller" $setupSource
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32manifest:$manifest" "/win32icon:$icon" /define:UNINSTALL "/out:$uninstaller" $setupSource
 if ($LASTEXITCODE) { throw 'Uninstaller compilation failed.' }
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32icon:$icon" "/resource:$app,WorkSystemLauncher.exe" "/resource:$uninstaller,Uninstall.exe" "/out:$setup" $setupSource
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$app,WorkSystemLauncher.exe" "/resource:$uninstaller,Uninstall.exe" "/out:$setup" $setupSource
 if ($LASTEXITCODE) { throw 'Setup compilation failed.' }
 Get-Item -LiteralPath $setup

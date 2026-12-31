@@ -7,8 +7,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WorkSystemLauncher Setup")]
-[assembly: AssemblyVersion("1.4.5.0")]
-[assembly: AssemblyFileVersion("1.4.5.0")]
+[assembly: AssemblyVersion("1.4.6.0")]
+[assembly: AssemblyFileVersion("1.4.6.0")]
 
 internal static class Setup
 {
@@ -51,10 +51,14 @@ internal static class Setup
             }
             if (MessageBox.Show("현재 Windows 사용자 계정에 설치할까요?", Title,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
-            Install();
-            if (MessageBox.Show("설치가 완료되었습니다. 지금 실행할까요?", Title,
-                MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                Process.Start(Path.Combine(Folder, AppFile));
+            var app = Path.Combine(Folder, AppFile);
+            if (File.Exists(app))
+            {
+                if (ReadVersion(app) > Assembly.GetExecutingAssembly().GetName().Version)
+                    throw new InvalidOperationException("이미 더 높은 버전이 설치되어 있습니다.");
+                StopInstalledLauncher(app);
+            }
+            InstallAndStart(app);
 #endif
             return 0;
         }
@@ -91,7 +95,7 @@ internal static class Setup
     {
         var app = Path.Combine(Folder, AppFile);
         if (!File.Exists(app)) throw new InvalidOperationException("기존 설치를 찾을 수 없습니다.");
-        var installedVersion = Version.Parse(FileVersionInfo.GetVersionInfo(app).FileVersion);
+        var installedVersion = ReadVersion(app);
         var updateVersion = Assembly.GetExecutingAssembly().GetName().Version;
         if (updateVersion <= installedVersion)
             throw new InvalidOperationException("설치된 버전보다 높은 버전만 자동 업데이트할 수 있습니다.");
@@ -108,10 +112,44 @@ internal static class Setup
             }
         }
 
-        try { Install(); }
-        finally { if (File.Exists(app)) Process.Start(app); }
+        StopInstalledLauncher(app);
+        InstallAndStart(app);
     }
 
+    private static Version ReadVersion(string path)
+    {
+        var version = FileVersionInfo.GetVersionInfo(path);
+        return new Version(version.FileMajorPart, version.FileMinorPart, version.FileBuildPart, version.FilePrivatePart);
+    }
+
+    private static void StopInstalledLauncher(string app)
+    {
+        foreach (var process in Process.GetProcessesByName(AppName))
+        {
+            using (process)
+            {
+                string path;
+                try { path = process.MainModule.FileName; }
+                catch (InvalidOperationException) { continue; }
+                catch (System.ComponentModel.Win32Exception) { continue; }
+                if (!string.Equals(path, app, StringComparison.OrdinalIgnoreCase)) continue;
+                if (process.CloseMainWindow() && process.WaitForExit(1500)) continue;
+                try { process.Kill(); }
+                catch (InvalidOperationException) { }
+                if (!process.WaitForExit(5000))
+                    throw new IOException("기존 프로그램을 종료할 수 없습니다.");
+            }
+        }
+    }
+
+    private static void InstallAndStart(string app)
+    {
+        Install();
+        if (ReadVersion(app) != Assembly.GetExecutingAssembly().GetName().Version)
+            throw new InvalidDataException("설치된 실행 파일의 버전이 일치하지 않습니다.");
+        using (var process = Process.Start(app))
+            if (process == null) throw new InvalidOperationException("새 프로그램을 실행할 수 없습니다.");
+    }
     private static void Install()
     {
         Directory.CreateDirectory(Folder);

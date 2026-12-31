@@ -92,7 +92,6 @@ internal sealed class Launcher : Form
     private readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 5000 };
     private readonly CancellationTokenSource updateLifetime = new();
     private bool checkingUpdates;
-    private bool autoCheckUpdates = true;
     private bool autoInstallUpdates;
     private Version? dismissedUpdate;
 
@@ -100,12 +99,13 @@ internal sealed class Launcher : Form
     {
         this.accounts = accounts;
         this.startHidden = startHidden;
-        Text = "시스템 바로가기";
+        Text = $"시스템 바로가기 v{ReleaseUpdates.CurrentVersion.ToString(3)}";
         Icon = Program.AppIcon;
         Font = new Font("맑은 고딕", 9);
         BackColor = Color.White;
-        ClientSize = new Size(220, 76 + Service.All.Length * 33);
+        ClientSize = new Size(220, 76 + (Service.All.Length + 1) * 33);
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        ShowInTaskbar = false;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         using (var appearanceKey = Registry.CurrentUser.OpenSubKey(AppearanceKey))
@@ -132,60 +132,37 @@ internal sealed class Launcher : Form
         menu.Items.Add(startup);
         menu.Opening += (_, _) => TryAction(() => startup.Checked = Startup.Enabled);
         menu.Items.Add("Edge 확장 자동 등록", null, async (_, _) => await RegisterEdgeExtensionAsync());
-        var updates = new ToolStripMenuItem("업데이트");
-        var checkNow = new ToolStripMenuItem("업데이트 확인");
-        checkNow.Click += async (_, _) => await CheckUpdatesAsync(manual: true);
         using (var key = Registry.CurrentUser.OpenSubKey(PreferencesKey))
-        {
-            autoCheckUpdates = key?.GetValue("AutoCheck") is not 0;
             autoInstallUpdates = key?.GetValue("AutoInstall") is 1;
-        }
-        var autoCheck = new ToolStripMenuItem("새 버전 자동 확인") { Checked = autoCheckUpdates };
-        autoCheck.Click += (_, _) => TryAction(() =>
-        {
-            var enabled = !autoCheckUpdates;
-            using var key = Registry.CurrentUser.CreateSubKey(PreferencesKey);
-            key.SetValue("AutoCheck", enabled ? 1 : 0);
-            autoCheck.Checked = autoCheckUpdates = enabled;
-            updateTimer.Interval = 5000;
-            updateTimer.Enabled = enabled && ReleaseUpdates.IsInstalled;
-        });
-        updates.DropDownItems.Add(checkNow);
-        updates.DropDownItems.Add(autoCheck);
-        var autoInstall = new ToolStripMenuItem("프로그램 자동 설치") { Checked = autoInstallUpdates };
-        autoInstall.Click += (_, _) => TryAction(() =>
-        {
-            var enabled = !autoInstallUpdates;
-            using var key = Registry.CurrentUser.CreateSubKey(PreferencesKey);
-            key.SetValue("AutoInstall", enabled ? 1 : 0);
-            autoInstall.Checked = autoInstallUpdates = enabled;
-            if (enabled && autoCheckUpdates && ReleaseUpdates.IsInstalled) updateTimer.Interval = 5000;
-        });
-        updates.DropDownItems.Add(autoInstall);
-        menu.Items.Add(updates);
+        menu.Items.Add("설치 및 업데이트 관리", null, (_, _) => OpenUpdateManagement());
         updateTimer.Tick += async (_, _) =>
         {
-            updateTimer.Interval = (int)TimeSpan.FromHours(6).TotalMilliseconds;
+            updateTimer.Stop();
+            if (!Enabled)
+            {
+                updateTimer.Start();
+                return;
+            }
             ReleaseUpdates.CleanCache();
-            await CheckUpdatesAsync(manual: false);
+            await CheckUpdatesAsync();
         };
-        updateTimer.Enabled = autoCheckUpdates && ReleaseUpdates.IsInstalled;
+        updateTimer.Enabled = ReleaseUpdates.IsInstalled;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("종료", null, (_, _) => { quitting = true; Close(); });
         tray = new NotifyIcon { Icon = Icon, Text = Text, ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => RestoreWindow();
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = Service.All.Length + 2 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = Service.All.Length + 3 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         layout.Controls.Add(CreateAppearanceControls(), 0, 0);
         for (var i = 0; i < Service.All.Length; i++)
         {
             var service = Service.All[i];
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / Service.All.Length));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / (Service.All.Length + 1)));
             var button = new Button
             {
-                Text = $"{service.Emoji}  {service.Name}  ↗", AccessibleName = service.Name,
+                AccessibleName = service.Name,
                 Dock = DockStyle.Fill, Margin = new Padding(7, 2, 7, 1), Padding = new Padding(5, 0, 0, 0),
                 TextAlign = ContentAlignment.MiddleLeft, FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(service.Tint | unchecked((int)0xff000000)),
@@ -193,9 +170,46 @@ internal sealed class Launcher : Form
                 Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
             };
             button.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
+            var caption = service.Key switch
+            {
+                "onmail" => "온　　　메　　　일",
+                "mail" => "공직자 통합　메일",
+                "message" => "문자전송 시스템",
+                "overtime" => "초과근무 시스템",
+                "sharing" => "행정정보 공동이용",
+                "learning" => "사이버 학습센터",
+                _ => service.Name
+            };
+            button.Paint += (_, e) => DrawShortcut(e.Graphics, button, service.Emoji, caption, "↗");
             button.Click += async (_, _) => await OpenServiceAsync(service);
             layout.Controls.Add(button, 0, i + 1);
         }
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / (Service.All.Length + 1)));
+        var broadcast = new Button
+        {
+            AccessibleName = "의회방송 채널 선택",
+            Dock = DockStyle.Fill, Margin = new Padding(7, 2, 7, 1), Padding = new Padding(5, 0, 0, 0),
+            TextAlign = ContentAlignment.MiddleLeft, FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(236, 240, 255), ForeColor = Color.FromArgb(46, 60, 117),
+            Font = new Font(Font.FontFamily, 9, FontStyle.Bold)
+        };
+        broadcast.FlatAppearance.BorderColor = Color.FromArgb(210, 220, 231);
+        var channels = new ContextMenuStrip();
+        foreach (var (name, address) in new (string Name, string Address)[]
+        {
+            ("복지환경위원회", "http://109.1.33.5/main.php?gubun=L"),
+            ("본회의ㆍ행정ㆍ예결위원회", "http://109.1.33.4/main.php?gubun=L"),
+            ("문화경제위원회", "http://109.1.33.2/main.php?gubun=L"),
+            ("도시건설위원회", "http://109.1.33.3/main.php?gubun=L")
+        })
+        {
+            channels.Items.Add(name, null, (_, _) => TryAction(() => OpenInEdge(new Uri(address))));
+        }
+        broadcast.Disposed += (_, _) => channels.Dispose();
+        broadcast.Paint += (_, e) => DrawShortcut(e.Graphics, broadcast, "📺", "시 의 회　　방 송", "▾");
+        broadcast.Click += (_, _) => channels.Show(broadcast, new Point(0, broadcast.Height));
+        layout.Controls.Add(broadcast, 0, Service.All.Length + 1);
+
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(6, 3, 6, 4) };
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -206,8 +220,27 @@ internal sealed class Launcher : Form
         settings.Click += (_, _) => OpenSettings();
         actions.Controls.Add(settings, 0, 0);
         actions.Controls.Add(close, 1, 0);
-        layout.Controls.Add(actions, 0, Service.All.Length + 1);
+        layout.Controls.Add(actions, 0, Service.All.Length + 2);
         Controls.Add(layout);
+    }
+
+    private static void DrawShortcut(Graphics graphics, Button button, string icon, string caption, string arrow)
+    {
+        const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        var dpi = button.DeviceDpi / 96f;
+        var left = (int)Math.Round(8 * dpi);
+        var textStart = (int)Math.Round(30 * dpi);
+        var arrowWidth = (int)Math.Round(23 * dpi);
+        var arrowStart = button.ClientSize.Width - arrowWidth;
+        var height = button.ClientSize.Height;
+        TextRenderer.DrawText(graphics, icon, button.Font, new Rectangle(left, 0, textStart - left, height),
+            button.ForeColor, flags);
+        TextRenderer.DrawText(graphics, caption, button.Font,
+            new Rectangle(textStart, 0, Math.Max(0, arrowStart - textStart), height), button.ForeColor,
+            flags | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(graphics, arrow, button.Font, new Rectangle(arrowStart, 0, arrowWidth, height),
+            button.ForeColor, flags | TextFormatFlags.HorizontalCenter);
     }
 
     private Control CreateAppearanceControls()
@@ -337,6 +370,15 @@ internal sealed class Launcher : Form
     private async Task OpenServiceAsync(Service service)
     {
         var target = new Uri(service.Address, UriKind.Absolute);
+        if (service.Key == "mail")
+        {
+            TryAction(() =>
+            {
+                OpenInEdge(OnmailCertificateInput.PublicMailbox);
+                OnmailCertificateInput.Start(target, null, () => OpenInEdge(target));
+            });
+            return;
+        }
         if (service.SaeolLink is { } link)
         {
             if (openingSaeolLink) return;
@@ -344,17 +386,7 @@ internal sealed class Launcher : Form
             try
             {
                 if (!await Task.Run(() => OnmailCertificateInput.TryOpenFromSaeol(link)))
-                {
-                    if (service.CertificateButton is null || service.Key == "sharing")
-                    {
-                        OpenInEdge(target);
-                        if (service.Key == "sharing") OnmailCertificateInput.Start(target, accounts.Get(service.Key));
-                        return;
-                    }
-                    if (!IsDisposed)
-                        MessageBox.Show(this, $"새올의 ‘{link}’ 연계 링크를 찾거나 실행하지 못했습니다. 새올에 로그인되어 있다면 새올 화면에서 해당 링크를 직접 눌러 주세요.", Text);
-                    return;
-                }
+                    OpenInEdge(target);
 
                 if (service.CertificateButton is not null)
                     OnmailCertificateInput.Start(target, service.SupportsSavedLogin ? accounts.Get(service.Key) : null);
@@ -390,11 +422,6 @@ internal sealed class Launcher : Form
         {
             var folder = EdgeLogin.PrepareExtension();
             var profile = EdgeExtensionSetup.ReadCurrentProfile();
-            if (EdgeExtensionSetup.HasRegisteredFolder(folder, profile))
-            {
-                MessageBox.Show(this, "Edge 자동 로그인 확장 파일을 갱신했습니다. Edge의 확장 관리 화면에서 WorkSystemLauncher 확장을 새로 고침하거나 Edge를 완전히 종료한 뒤 다시 여세요.", Text);
-                return;
-            }
             var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles,
                     Environment.SpecialFolder.LocalApplicationData }
                 .Select(place => Path.Combine(Environment.GetFolderPath(place), "Microsoft", "Edge", "Application", "msedge.exe"))
@@ -403,14 +430,15 @@ internal sealed class Launcher : Form
             launch.ArgumentList.Add("--profile-directory=" + profile);
             launch.ArgumentList.Add("--new-window");
             launch.ArgumentList.Add("edge://extensions/");
+            var existingWindows = EdgeExtensionSetup.SnapshotWindows();
             using var browser = Process.Start(launch) ?? throw new InvalidOperationException("Edge를 시작할 수 없습니다.");
-            var result = await EdgeExtensionSetup.TryOpenPickerAsync(folder, profile);
+            var result = await EdgeExtensionSetup.TryOpenPickerAsync(folder, profile, existingWindows);
             if (IsDisposed) return;
             var message = result switch
             {
-                0 => "Edge 자동 로그인 확장을 등록했습니다.",
+                0 => $"Edge 자동 로그인 확장 v{ReleaseUpdates.CurrentVersion.ToString(3)} 등록을 확인했습니다.",
                 2 => "Edge에서 ‘압축을 푼 확장 프로그램 로드’를 실행할 수 없습니다. 개발자 모드가 허용되는 환경이면 해당 옵션을 켜고 다시 실행하세요.",
-                _ => "Edge에서 등록을 확인하지 못했습니다. 확장 페이지에서 아래 폴더를 직접 선택할 수 있습니다.\n\n" + folder
+                _ => "Edge에서 새 버전 등록을 확인하지 못했습니다. WorkSystemLauncher 카드의 새로 고침을 누르거나 아래 폴더를 선택하세요.\n\n" + folder
             };
             MessageBox.Show(this, message, Text);
         }
@@ -428,37 +456,80 @@ internal sealed class Launcher : Form
         settings.ShowDialog(this);
     });
 
-    private async Task CheckUpdatesAsync(bool manual)
+    private void OpenUpdateManagement()
     {
-        if (IsDisposed || quitting) return;
-        if (checkingUpdates)
+        if (!ReleaseUpdates.IsInstalled)
         {
-            if (manual) MessageBox.Show(this, "업데이트를 확인하거나 다운로드하는 중입니다.", Text);
+            MessageBox.Show(this, $"현재 버전 v{ReleaseUpdates.CurrentVersion.ToString(3)}\n설치본에서 업데이트를 관리할 수 있습니다.", Text);
             return;
         }
-        if (!manual && (!autoCheckUpdates || !Enabled)) return;
+
+        using var dialog = new Form
+        {
+            Text = "설치 및 업데이트 관리", Font = Font, StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink
+        };
+        using var layout = new FlowLayoutPanel
+        {
+            AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(12),
+            WrapContents = false
+        };
+        var automatic = new CheckBox { Text = "새 정식 버전 자동 설치", Checked = autoInstallUpdates, AutoSize = true };
+        automatic.Click += (_, _) =>
+        {
+            TryAction(() =>
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(PreferencesKey);
+                key.SetValue("AutoInstall", automatic.Checked ? 1 : 0);
+                autoInstallUpdates = automatic.Checked;
+            });
+            automatic.Checked = autoInstallUpdates;
+        };
+        var status = new Label { Text = "새 버전을 확인하는 중입니다.", AutoSize = true, MaximumSize = new Size(400, 0) };
+        var close = new Button { Text = "닫기", AutoSize = true, DialogResult = DialogResult.Cancel };
+        layout.Controls.AddRange([
+            new Label { Text = $"현재 버전 v{ReleaseUpdates.CurrentVersion.ToString(3)}", AutoSize = true },
+            new Label { Text = "프로그램을 시작할 때 새 버전을 확인합니다.", AutoSize = true },
+            automatic, status, close]);
+        dialog.Controls.Add(layout);
+        dialog.CancelButton = close;
+        dialog.Shown += async (_, _) => await CheckUpdatesAsync(status);
+        RestoreWindow();
+        dialog.ShowDialog(this);
+    }
+
+    private async Task CheckUpdatesAsync(Label? status = null)
+    {
+        if (IsDisposed || quitting || !ReleaseUpdates.IsInstalled) return;
+        if (checkingUpdates)
+        {
+            if (status is not null) status.Text = "이미 업데이트를 확인하거나 설치하는 중입니다.";
+            return;
+        }
         checkingUpdates = true;
         var approved = false;
         var token = updateLifetime.Token;
+        void Report(string message)
+        {
+            if (status is { IsDisposed: false }) status.Text = message;
+        }
+
         try
         {
             var update = await ReleaseUpdates.CheckAsync(token);
-            if (token.IsCancellationRequested || quitting) return;
+            if (token.IsCancellationRequested || quitting || status is { IsDisposed: true }) return;
             if (update is null)
             {
-                if (manual) MessageBox.Show(this, $"현재 설치된 버전은 v{ReleaseUpdates.CurrentVersion.ToString(3)}이며 더 높은 버전의 공개 릴리스가 없습니다.", Text);
+                Report("최신 버전을 사용하고 있습니다.");
                 return;
             }
-            if (!ReleaseUpdates.IsInstalled)
-            {
-                if (manual) MessageBox.Show(this, $"v{update.Version.ToString(3)}이 있습니다. 설치본에서 자동 업데이트를 사용할 수 있습니다.", Text);
-                return;
-            }
-            if (!manual && (dismissedUpdate == update.Version || !Enabled || !autoCheckUpdates)) return;
-            var unattended = !manual && autoInstallUpdates;
+            Report($"새 버전 v{update.Version.ToString(3)}이 있습니다.");
+            if (status is null && (dismissedUpdate == update.Version || !Enabled)) return;
+            var unattended = status is null && autoInstallUpdates;
             var message = $"v{update.Version.ToString(3)}이 있습니다. 지금 다운로드하고 설치할까요?\n" +
                 "다운로드가 완료되면 바로가기 프로그램을 다시 시작합니다. Edge 탭은 그대로 열려 있습니다.";
-            if (!unattended && MessageBox.Show(this, message, "WorkSystemLauncher 업데이트",
+            if (!unattended && MessageBox.Show(status?.FindForm() ?? this, message, "WorkSystemLauncher 업데이트",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
                 dismissedUpdate = update.Version;
@@ -468,7 +539,7 @@ internal sealed class Launcher : Form
             tray.ShowBalloonTip(3000, Text, "업데이트 설치 파일을 다운로드합니다.", ToolTipIcon.Info);
             var installer = await ReleaseUpdates.DownloadAsync(update, token);
             if (token.IsCancellationRequested || quitting) return;
-            if (unattended && (!autoCheckUpdates || !autoInstallUpdates || !Enabled))
+            if (unattended && (!autoInstallUpdates || !Enabled))
             {
                 File.Delete(installer);
                 return;
@@ -485,31 +556,24 @@ internal sealed class Launcher : Form
             start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
             using var updateProcess = Process.Start(start) ?? throw new InvalidOperationException("업데이트 설치 프로그램을 시작할 수 없습니다.");
             quitting = true;
-            Close();
+            Application.Exit();
         }
-        catch (UpdateRateLimitedException limit)
+        catch (UpdateRateLimitedException)
         {
             if (token.IsCancellationRequested || quitting) return;
-            if (!manual)
-            {
-                updateTimer.Interval = (int)TimeSpan.FromMinutes(30).TotalMilliseconds;
-                return;
-            }
-            var detail = limit.Latest is Version version
-                ? $"GitHub에 v{version.ToString(3)}이 있습니다."
-                : "GitHub 요청 한도로 최신 버전을 확인하지 못했습니다.";
-            if (MessageBox.Show(this, detail + "\nGitHub 릴리스 페이지를 열까요?",
-                "WorkSystemLauncher 업데이트", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                TryAction(() =>
-                {
-                    using var page = Process.Start(new ProcessStartInfo(ReleaseUpdates.LatestReleasePage.AbsoluteUri)
-                    { UseShellExecute = true });
-                });
+            Report("GitHub 요청 한도로 새 버전을 확인하지 못했습니다.");
+            updateTimer.Interval = (int)TimeSpan.FromMinutes(30).TotalMilliseconds;
+            updateTimer.Start();
         }
         catch (Exception error)
         {
-            if (!token.IsCancellationRequested && !quitting && (manual || approved))
-                MessageBox.Show(this, "업데이트를 진행할 수 없습니다.\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!token.IsCancellationRequested && !quitting)
+            {
+                Report("업데이트를 진행할 수 없습니다. " + error.Message);
+                if (approved)
+                    MessageBox.Show(this, "업데이트를 진행할 수 없습니다.\n" + error.Message, Text,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         finally { checkingUpdates = false; }
     }
